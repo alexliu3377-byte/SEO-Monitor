@@ -29,7 +29,7 @@ export function parseCollectorContentItem(source: ContentFeedSource, value: unkn
     if (!game || !title || item.category !== 'new_game' || !date || !Number.isFinite(date.getTime())) return null
     return {
       source, sourceId: game.id, category: 'new_game', title, url: game.url,
-      coverUrl: null, author: null, summary: null, publishedAt: date.toISOString(),
+      coverUrl: null, author: null, summary: clean(item.summary, 120) || null, publishedAt: date.toISOString(),
     }
   }
   const rules = PUBLIC_RULES[source]

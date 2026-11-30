@@ -5,6 +5,7 @@ import { SimplePagination } from '@/components/simple-pagination'
 import dynamic from 'next/dynamic'
 import { isTranscriptSource } from '@/lib/content-transcript'
 import { BAMEN_LIST_URL } from '@/lib/bamen-game'
+import { DiscoverySourceLink } from '@/components/game-discovery-controls'
 
 const ContentTranscriptDialog = dynamic(() => import('@/components/content-transcript-dialog'), { ssr: false })
 
@@ -127,7 +128,7 @@ export default function ContentFeedTab({ kind = 'all' }: { kind?: 'all' | 'game'
   const [transcriptStatusUnavailable, setTranscriptStatusUnavailable] = useState(false)
   const showCategory = kind === 'all'
   const showSourceCategory = kind === 'app'
-  const tableColumnCount = isBamen ? 3 : showCategory || showSourceCategory ? 6 : 5
+  const tableColumnCount = isBamen ? 4 : showCategory || showSourceCategory ? 6 : 5
 
   useEffect(() => {
     setSources(defaultSources)
@@ -186,10 +187,11 @@ export default function ContentFeedTab({ kind = 'all' }: { kind?: 'all' | 'game'
     <><section aria-busy={loading} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
       <div className="border-b border-slate-100 px-4 py-4 sm:px-5">
         <div>
-          <h2 className="text-sm font-semibold text-slate-900">{isBamen ? '八门神器' : kind === 'game' ? '游戏资讯动态' : kind === 'app' ? '应用内容动态' : '内容动态'}</h2>
-          {isBamen
-            ? <a className="mt-1 inline-block text-xs text-emerald-700 underline" href={BAMEN_LIST_URL} target="_blank" rel="noopener noreferrer">查看最新游戏来源</a>
-            : <p className="mt-1 text-xs text-slate-400">每次只读取当前筛选的 20 条缓存资料，翻页时再读取下一页。</p>}
+          <div className="flex min-w-0 items-center gap-1">
+            <h2 className="text-sm font-semibold text-slate-900">{isBamen ? '八门神器' : kind === 'game' ? '游戏资讯动态' : kind === 'app' ? '应用内容动态' : '内容动态'}</h2>
+            {isBamen && <DiscoverySourceLink href={BAMEN_LIST_URL} label="八门神器最新游戏" />}
+          </div>
+          {!isBamen && <p className="mt-1 text-xs text-slate-400">每次只读取当前筛选的 20 条缓存资料，翻页时再读取下一页。</p>}
           {transcriptStatusUnavailable && <p role="status" className="mt-1 text-xs text-amber-700">文字状态暂不可用，原文资料仍可查看。</p>}
         </div>
         {kind === 'all' && <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -224,13 +226,14 @@ export default function ContentFeedTab({ kind = 'all' }: { kind?: 'all' | 'game'
       </div>
 
       <div className="overflow-x-auto">
-        <table className={`w-full table-fixed ${isBamen ? 'min-w-[430px]' : showCategory || showSourceCategory ? 'min-w-[900px]' : 'min-w-[820px]'}`}>
+        <table className={`w-full table-fixed ${isBamen ? 'min-w-[540px]' : showCategory || showSourceCategory ? 'min-w-[900px]' : 'min-w-[820px]'}`}>
           <caption className="sr-only">公开内容动态列表</caption>
           <thead className="bg-slate-50/80">
             <tr className="text-left text-xs font-medium text-slate-500">
               {!isBamen && <th className="w-32 px-4 py-2.5 sm:px-5">来源</th>}
               {showSourceCategory && <th className="w-24 px-3 py-2.5">分类</th>}
               <th className="px-3 py-2.5">{isBamen ? '名称' : '标题'}</th>
+              {isBamen && <th className="w-36 px-3 py-2.5 sm:w-48">模组</th>}
               {showCategory && <th className="w-24 px-3 py-2.5">类型</th>}
               {!isBamen && <th className="w-32 px-3 py-2.5">作者</th>}
               <th className="w-48 px-3 py-2.5">{isBamen ? '更新时间' : '发布时间'}</th>
@@ -288,12 +291,15 @@ export default function ContentFeedTab({ kind = 'all' }: { kind?: 'all' | 'game'
                       href={item.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      title={[item.title, item.summary].filter(Boolean).join('\n')}
+                      title={isBamen ? item.title : [item.title, item.summary].filter(Boolean).join('\n')}
                       className="block truncate text-sm font-semibold text-slate-900 transition group-hover:text-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                     >
                       {item.title}
                     </a>
                   </td>
+                  {isBamen && <td className="px-3 py-2.5 text-xs text-slate-600">
+                    <span className="block truncate" title={item.summary || undefined}>{item.summary || '—'}</span>
+                  </td>}
                   {showCategory && <td className="px-3 py-2.5">
                     <span className={`inline-flex whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium ${itemCategory.className}`}>{itemCategory.label}</span>
                   </td>}
