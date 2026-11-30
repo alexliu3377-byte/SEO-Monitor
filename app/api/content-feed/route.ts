@@ -56,6 +56,7 @@ export async function GET(request: Request) {
     .in('source', sourceFilter.sources)
     .order('published_at', { ascending: false, nullsFirst: false })
     .order('first_seen_at', { ascending: false })
+    .order('id', { ascending: false })
     .range(from, to)
   if (category) query = query.eq('category', category)
   if (itemType) query = query.eq('summary', itemType)

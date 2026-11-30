@@ -121,7 +121,7 @@ test('source filters are comma-separated, deduplicated and strict', () => {
     invalid: ['unknown'],
   })
   assert.deepEqual(parseContentFeedSources(', ,'), {
-    sources: ['52pojie', '4399', 'ccplay', 'xiaohongshu', 'xiaoheihe_guide', 'xiaoheihe_ns', 'bilibili'],
+    sources: ['52pojie', '4399', 'ccplay', 'bamenshenqi', 'xiaohongshu', 'xiaoheihe_guide', 'xiaoheihe_ns', 'bilibili'],
     invalid: [],
   })
 })

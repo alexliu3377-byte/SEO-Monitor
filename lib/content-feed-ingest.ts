@@ -1,10 +1,12 @@
 import { isBrowserContentFeedSource, parseBrowserContentFeedItem } from './content-feed-browser'
 import type { ContentFeedItemInput, ContentFeedSource } from './content-feed'
+import { parseBamenGameUrl } from './bamen-game'
 
 const PUBLIC_RULES = {
   '52pojie': { host: 'www.52pojie.cn',categories: ['software'] },
   '4399': { host: 'a.4399.cn',categories: ['new_game'] },
   ccplay: { host: 'm2.ccplay.cn',categories: ['game_news','game_activity','game_review','game_guide'] },
+  bamenshenqi: { host: 'www.bamenshenqi.com', categories: ['new_game'] },
 } as const
 
 function clean(value: unknown, limit: number) {
@@ -19,6 +21,17 @@ export function parseCollectorContentItem(source: ContentFeedSource, value: unkn
   if (isBrowserContentFeedSource(source)) return parseBrowserContentFeedItem(source,value)
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const item = value as Record<string,unknown>
+  if (source === 'bamenshenqi') {
+    const game = parseBamenGameUrl(item.url)
+    const title = clean(item.title, 240)
+    const date = typeof item.publishedAt === 'string' && /^20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(item.publishedAt)
+      ? new Date(item.publishedAt) : null
+    if (!game || !title || item.category !== 'new_game' || !date || !Number.isFinite(date.getTime())) return null
+    return {
+      source, sourceId: game.id, category: 'new_game', title, url: game.url,
+      coverUrl: null, author: null, summary: null, publishedAt: date.toISOString(),
+    }
+  }
   const rules = PUBLIC_RULES[source]
   const title = clean(item.title,240)
   let url: URL

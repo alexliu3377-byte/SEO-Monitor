@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { SimplePagination } from '@/components/simple-pagination'
 import dynamic from 'next/dynamic'
 import { isTranscriptSource } from '@/lib/content-transcript'
+import { BAMEN_LIST_URL } from '@/lib/bamen-game'
 
 const ContentTranscriptDialog = dynamic(() => import('@/components/content-transcript-dialog'), { ssr: false })
 
@@ -44,6 +45,7 @@ const ALL_SOURCE_OPTIONS = [
 ]
 
 const GAME_SOURCE_OPTIONS = [{ value: 'ccplay', label: '虫虫助手' }]
+const BAMEN_SOURCE_OPTIONS = [{ value: 'bamenshenqi', label: '八门神器' }]
 
 const APP_SOURCE_OPTIONS = [{ value: '52pojie', label: '吾爱破解' }]
 
@@ -107,8 +109,9 @@ function categoryMeta(category: string) {
   return CATEGORY_META[category] ?? { label: category || '其他', className: 'bg-slate-100 text-slate-600' }
 }
 
-export default function ContentFeedTab({ kind = 'all' }: { kind?: 'all' | 'game' | 'app' }) {
-  const sourceOptions = kind === 'game' ? GAME_SOURCE_OPTIONS : kind === 'app' ? APP_SOURCE_OPTIONS : ALL_SOURCE_OPTIONS
+export default function ContentFeedTab({ kind = 'all' }: { kind?: 'all' | 'game' | 'app' | 'bamen' }) {
+  const isBamen = kind === 'bamen'
+  const sourceOptions = isBamen ? BAMEN_SOURCE_OPTIONS : kind === 'game' ? GAME_SOURCE_OPTIONS : kind === 'app' ? APP_SOURCE_OPTIONS : ALL_SOURCE_OPTIONS
   const categoryOptions = kind === 'game' ? GAME_CATEGORY_OPTIONS : CATEGORY_OPTIONS
   const defaultSources = sourceOptions[0].value
   const [sources, setSources] = useState(defaultSources)
@@ -124,7 +127,7 @@ export default function ContentFeedTab({ kind = 'all' }: { kind?: 'all' | 'game'
   const [transcriptStatusUnavailable, setTranscriptStatusUnavailable] = useState(false)
   const showCategory = kind === 'all'
   const showSourceCategory = kind === 'app'
-  const tableColumnCount = showCategory || showSourceCategory ? 6 : 5
+  const tableColumnCount = isBamen ? 3 : showCategory || showSourceCategory ? 6 : 5
 
   useEffect(() => {
     setSources(defaultSources)
@@ -183,8 +186,10 @@ export default function ContentFeedTab({ kind = 'all' }: { kind?: 'all' | 'game'
     <><section aria-busy={loading} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
       <div className="border-b border-slate-100 px-4 py-4 sm:px-5">
         <div>
-          <h2 className="text-sm font-semibold text-slate-900">{kind === 'game' ? '游戏资讯动态' : kind === 'app' ? '应用内容动态' : '内容动态'}</h2>
-          <p className="mt-1 text-xs text-slate-400">每次只读取当前筛选的 20 条缓存资料，翻页时再读取下一页。</p>
+          <h2 className="text-sm font-semibold text-slate-900">{isBamen ? '八门神器' : kind === 'game' ? '游戏资讯动态' : kind === 'app' ? '应用内容动态' : '内容动态'}</h2>
+          {isBamen
+            ? <a className="mt-1 inline-block text-xs text-emerald-700 underline" href={BAMEN_LIST_URL} target="_blank" rel="noopener noreferrer">查看最新游戏来源</a>
+            : <p className="mt-1 text-xs text-slate-400">每次只读取当前筛选的 20 条缓存资料，翻页时再读取下一页。</p>}
           {transcriptStatusUnavailable && <p role="status" className="mt-1 text-xs text-amber-700">文字状态暂不可用，原文资料仍可查看。</p>}
         </div>
         {kind === 'all' && <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -219,17 +224,17 @@ export default function ContentFeedTab({ kind = 'all' }: { kind?: 'all' | 'game'
       </div>
 
       <div className="overflow-x-auto">
-        <table className={`w-full table-fixed ${showCategory || showSourceCategory ? 'min-w-[900px]' : 'min-w-[820px]'}`}>
+        <table className={`w-full table-fixed ${isBamen ? 'min-w-[430px]' : showCategory || showSourceCategory ? 'min-w-[900px]' : 'min-w-[820px]'}`}>
           <caption className="sr-only">公开内容动态列表</caption>
           <thead className="bg-slate-50/80">
             <tr className="text-left text-xs font-medium text-slate-500">
-              <th className="w-32 px-4 py-2.5 sm:px-5">来源</th>
+              {!isBamen && <th className="w-32 px-4 py-2.5 sm:px-5">来源</th>}
               {showSourceCategory && <th className="w-24 px-3 py-2.5">分类</th>}
-              <th className="px-3 py-2.5">标题</th>
+              <th className="px-3 py-2.5">{isBamen ? '名称' : '标题'}</th>
               {showCategory && <th className="w-24 px-3 py-2.5">类型</th>}
-              <th className="w-32 px-3 py-2.5">作者</th>
-              <th className="w-48 px-3 py-2.5">发布时间</th>
-              <th className={`${kind === 'all' ? 'w-48' : 'w-24'} px-4 py-2.5 text-right sm:px-5`}>操作</th>
+              {!isBamen && <th className="w-32 px-3 py-2.5">作者</th>}
+              <th className="w-48 px-3 py-2.5">{isBamen ? '更新时间' : '发布时间'}</th>
+              <th className={`${kind === 'all' ? 'w-48' : 'w-24'} px-4 py-2.5 text-right sm:px-5`}>{isBamen ? 'URL' : '操作'}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -262,7 +267,7 @@ export default function ContentFeedTab({ kind = 'all' }: { kind?: 'all' | 'game'
                     <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.7} d="M19 20H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8l6 6v8a2 2 0 0 1-2 2ZM13 4v6h6M7 14h8M7 17h5" /></svg>
                   </div>
                   <p className="mt-3 text-sm font-medium text-slate-700">没有符合条件的内容</p>
-                  <p className="mt-1 text-xs text-slate-400">可以切换来源或类型，稍后也会继续补充新资料。</p>
+                  {!isBamen && <p className="mt-1 text-xs text-slate-400">可以切换来源或类型，稍后也会继续补充新资料。</p>}
                 </td>
               </tr>
             ) : items.map(item => {
@@ -272,9 +277,9 @@ export default function ContentFeedTab({ kind = 'all' }: { kind?: 'all' | 'game'
               const canViewText = !transcriptStatusUnavailable && item.hasTranscript === true
               return (
                 <tr key={item.id} className="group hover:bg-emerald-50/30">
-                  <td className="px-4 py-2.5 sm:px-5">
+                  {!isBamen && <td className="px-4 py-2.5 sm:px-5">
                     <span className={`inline-flex whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium ${source.className}`}>{source.label}</span>
-                  </td>
+                  </td>}
                   {showSourceCategory && <td className="px-3 py-2.5 text-xs text-slate-600">
                     <span className="block truncate" title={item.sourceCategory || undefined}>{item.sourceCategory || '—'}</span>
                   </td>}
@@ -292,9 +297,9 @@ export default function ContentFeedTab({ kind = 'all' }: { kind?: 'all' | 'game'
                   {showCategory && <td className="px-3 py-2.5">
                     <span className={`inline-flex whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium ${itemCategory.className}`}>{itemCategory.label}</span>
                   </td>}
-                  <td className="truncate px-3 py-2.5 text-xs text-slate-600" title={item.author || undefined}>{item.author || '—'}</td>
-                  <td className="whitespace-nowrap px-3 py-2.5 text-xs tabular-nums text-slate-600" title={dateIsPublished ? '原文发布时间' : '系统首次发现时间'}>
-                    {!dateIsPublished && <span className="mr-1 text-slate-400">发现</span>}{formatDate(item.publishedAt || item.firstSeenAt)}
+                  {!isBamen && <td className="truncate px-3 py-2.5 text-xs text-slate-600" title={item.author || undefined}>{item.author || '—'}</td>}
+                  <td className="whitespace-nowrap px-3 py-2.5 text-xs tabular-nums text-slate-600" title={isBamen ? '八门神器详情页更新时间' : dateIsPublished ? '原文发布时间' : '系统首次发现时间'}>
+                    {isBamen ? formatDate(item.publishedAt) : <>{!dateIsPublished && <span className="mr-1 text-slate-400">发现</span>}{formatDate(item.publishedAt || item.firstSeenAt)}</>}
                   </td>
                   <td className="px-4 py-2.5 text-right sm:px-5">
                     <div className="flex items-center justify-end gap-2">
@@ -302,9 +307,11 @@ export default function ContentFeedTab({ kind = 'all' }: { kind?: 'all' | 'game'
                       href={item.url}
                       target="_blank"
                       rel="noopener noreferrer"
+                      aria-label={isBamen ? `打开 ${item.title} 的八门神器详情` : undefined}
+                      title={isBamen ? item.url : undefined}
                       className="inline-flex h-8 min-w-[72px] shrink-0 items-center justify-center whitespace-nowrap rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 [@media(pointer:coarse)]:min-h-11"
                     >
-                      查看原文
+                      {isBamen ? '打开链接' : '查看原文'}
                     </a>
                     {isTranscriptSource(item.source) && <button type="button" disabled={!canViewText}
                       onClick={() => { if (canViewText) setTranscriptItem(item) }}

@@ -787,7 +787,7 @@ function Recent4399Tab() {
 
 type DiscoverySection = 'monthly' | 'game' | 'app' | 'content'
 type GameView = 'search' | 'rankings'
-type RankingSource = 'taptap' | 'haoyou' | '4399' | 'ccplay' | 'douyin_minigame' | 'wechat_minigame' | 'momorank'
+type RankingSource = 'taptap' | 'haoyou' | '4399' | 'ccplay' | 'douyin_minigame' | 'wechat_minigame' | 'momorank' | 'bamenshenqi'
 
 const SECTIONS: Array<{ id: DiscoverySection; label: string }> = [
   { id: 'monthly', label: '月度趋势' },
@@ -807,6 +807,7 @@ const RANKING_SOURCES: Array<{ id: RankingSource; label: string }> = [
   { id: 'douyin_minigame', label: '抖音小游戏' },
   { id: 'wechat_minigame', label: '微信小游戏' },
   { id: 'momorank', label: 'MomoRank' },
+  { id: 'bamenshenqi', label: '八门神器' },
 ]
 
 function oneOf<T extends string>(value: string | null, values: readonly T[], fallback: T): T {
@@ -867,6 +868,8 @@ export default function ChartsClient() {
                 ? <Recent4399Tab />
                 : rankingSource === 'ccplay'
                   ? <ContentFeedTab key="ccplay-feed" kind="game" />
+                  : rankingSource === 'bamenshenqi'
+                    ? <ContentFeedTab key="bamen-feed" kind="bamen" />
                   : <SourceRankingTab source={rankingSource} />}
             </>
           )}

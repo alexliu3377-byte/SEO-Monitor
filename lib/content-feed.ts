@@ -6,6 +6,7 @@ export const CONTENT_FEED_SOURCES = [
   '52pojie',
   '4399',
   'ccplay',
+  'bamenshenqi',
   'xiaohongshu',
   'xiaoheihe_guide',
   'xiaoheihe_ns',
