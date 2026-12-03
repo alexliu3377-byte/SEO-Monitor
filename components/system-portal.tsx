@@ -91,7 +91,7 @@ export default function SystemPortal() {
           </div>
         </section>
 
-        {(role === 'super' || role === 'admin') && <AgentFeedSettingsPanel />}
+        {role === 'super' && <AgentFeedSettingsPanel />}
 
         <footer className="mt-8 flex flex-col gap-1 text-xs text-slate-400 sm:flex-row sm:items-center sm:justify-between">
           <span>奇心内部工作系统</span>

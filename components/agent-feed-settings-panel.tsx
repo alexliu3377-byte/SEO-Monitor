@@ -7,7 +7,7 @@ import {
 } from '@/lib/agent-feed-settings'
 
 // 系统首页「奇心 Agent 取词接口」（负责人 2026-12-03）：奇心 Agent 只认标准格式的接口，给哪些词在这里调。
-// 只给 super / admin 看（接口那边也会挡）。
+// 只给超管（super）看（负责人 2026-12-03；接口那边也会挡）。
 const input = 'h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-400'
 
 export default function AgentFeedSettingsPanel() {
