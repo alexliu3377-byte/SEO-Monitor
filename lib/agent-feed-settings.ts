@@ -1,0 +1,82 @@
+// 奇心 Agent 取词接口的设置（负责人 2026-12-03）：Agent 那边只认标准格式的接口，给哪些词、搜索量上限、至少几条链接、
+// 去掉哪些站点的链接，都在这里（系统首页「奇心 Agent 取词接口」）调。存在 app_settings 表，key = agent_word_feed（JSON）。
+// 页面和接口都用，不能引用服务端模块。
+export const AGENT_FEED_SETTINGS_KEY = 'agent_word_feed'
+
+export const AGENT_FEED_WORDS = ['reviewed', 'ranked', 'both'] as const
+export type AgentFeedWords = typeof AGENT_FEED_WORDS[number]
+export const AGENT_FEED_WORDS_LABELS: Record<AgentFeedWords, string> = {
+  reviewed: '词库审核里能做的词',
+  ranked: '排名词（竞品下载站在百度有排名的词，审核为有问题的不给）',
+  both: '两种都给（审核能做的在前）',
+}
+export const AGENT_FEED_CATEGORIES = ['游戏', '应用'] as const
+export type AgentFeedCategory = typeof AGENT_FEED_CATEGORIES[number]
+
+export type AgentFeedSettings = {
+  words: AgentFeedWords
+  categories: AgentFeedCategory[]
+  maxVolume: number | null // 搜索量上限，null 不限
+  minLinks: number // 至少几条链接（1～5），不够的词不给
+  rankLinks: boolean // 链接用排名词的页面
+  articleLinks: boolean // 链接用竞品日收的文章页
+  blockedSites: string[] // 这些站点的链接不给（填域名，子域名也算）
+  limit: number // 一次最多给几个词（1～1000）
+}
+
+export const AGENT_FEED_DEFAULTS: AgentFeedSettings = {
+  words: 'reviewed',
+  categories: ['游戏', '应用'],
+  maxVolume: null,
+  minLinks: 1,
+  rankLinks: true,
+  articleLinks: true,
+  blockedSites: [],
+  limit: 1000,
+}
+
+const intIn = (value: unknown, min: number, max: number): number | null => {
+  const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.floor(n))) : null
+}
+
+// 站点写法放宽：https://www.a.com/x、www.a.com、a.com 都认成 a.com。
+export function siteHost(raw: string): string | null {
+  const text = raw.trim().toLowerCase()
+  if (!text) return null
+  let host = text
+  try { host = new URL(/^[a-z]+:\/\//.test(text) ? text : `http://${text}`).hostname } catch { return null }
+  host = host.replace(/^www\./, '').replace(/\.$/, '')
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host) ? host : null
+}
+
+export function cleanAgentFeedSettings(input: unknown): AgentFeedSettings {
+  const o = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+  const d = AGENT_FEED_DEFAULTS
+  const words = AGENT_FEED_WORDS.includes(o.words as AgentFeedWords) ? o.words as AgentFeedWords : d.words
+  const categories = Array.isArray(o.categories) ? AGENT_FEED_CATEGORIES.filter(c => (o.categories as unknown[]).includes(c)) : d.categories
+  const sites = Array.isArray(o.blockedSites) ? o.blockedSites : typeof o.blockedSites === 'string' ? o.blockedSites.split(/[\s,，、]+/) : []
+  const rankLinks = typeof o.rankLinks === 'boolean' ? o.rankLinks : d.rankLinks
+  const articleLinks = typeof o.articleLinks === 'boolean' ? o.articleLinks : d.articleLinks
+  return {
+    words,
+    categories: categories.length ? categories : d.categories,
+    maxVolume: o.maxVolume === null || o.maxVolume === '' ? null : intIn(o.maxVolume, 1, 100_000_000) ?? d.maxVolume,
+    minLinks: intIn(o.minLinks, 1, 5) ?? d.minLinks,
+    // 两种链接都关就等于一个词都给不出去，当成都开。
+    rankLinks: rankLinks || !articleLinks,
+    articleLinks: articleLinks || !rankLinks,
+    blockedSites: [...new Set(sites.map(s => siteHost(String(s))).filter((s): s is string => Boolean(s)))].slice(0, 500),
+    limit: intIn(o.limit, 1, 1000) ?? d.limit,
+  }
+}
+
+export function parseAgentFeedSettings(value: unknown): AgentFeedSettings {
+  if (typeof value !== 'string' || !value.trim()) return cleanAgentFeedSettings(value)
+  try { return cleanAgentFeedSettings(JSON.parse(value)) } catch { return { ...AGENT_FEED_DEFAULTS } }
+}
+
+export function isBlockedHost(host: string, blocked: string[]): boolean {
+  const h = host.toLowerCase().replace(/^www\./, '')
+  return blocked.some(b => h === b || h.endsWith(`.${b}`))
+}

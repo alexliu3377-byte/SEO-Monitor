@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useUser } from '@/lib/user-context'
+import AgentFeedSettingsPanel from '@/components/agent-feed-settings-panel'
 
 function ArrowIcon() {
   return <svg aria-hidden="true" viewBox="0 0 20 20" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8"><path strokeLinecap="round" strokeLinejoin="round" d="M4 10h12m-4-4 4 4-4 4" /></svg>
@@ -10,7 +11,7 @@ function ArrowIcon() {
 
 export default function SystemPortal() {
   const router = useRouter()
-  const { email } = useUser()
+  const { email, role } = useUser()
 
   async function logout() {
     try {
@@ -89,6 +90,8 @@ export default function SystemPortal() {
 
           </div>
         </section>
+
+        {(role === 'super' || role === 'admin') && <AgentFeedSettingsPanel />}
 
         <footer className="mt-8 flex flex-col gap-1 text-xs text-slate-400 sm:flex-row sm:items-center sm:justify-between">
           <span>奇心内部工作系统</span>

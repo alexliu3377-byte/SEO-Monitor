@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createReviewedWordsHandler, mergeWordLinks, type ReviewedWordsService } from '../lib/word-review'
 import { allowsServiceAuthPath } from '../lib/service-api-access'
+import { cleanAgentFeedSettings, AGENT_FEED_DEFAULTS } from '../lib/agent-feed-settings'
 
 const KEY = 'k'.repeat(32)
 type Call = { table: string; filters: [string, unknown][] }
@@ -18,11 +19,13 @@ function database(tables: Record<string, Record<string, unknown>[]>) {
             if (kind === 'eq') return row[column] === value
             if (kind === 'in') return (value as unknown[]).includes(row[column])
             if (kind === 'not') return row[column] != null
+            if (kind === 'lte') return row[column] != null && (row[column] as number) <= (value as number)
             return true
           }))
           const query = {
             eq(column: string, value: unknown) { call.filters.push([`eq:${column}`, value]); return query },
             in(column: string, values: unknown[]) { call.filters.push([`in:${column}`, values]); return query },
+            lte(column: string, value: unknown) { call.filters.push([`lte:${column}`, value]); return query },
             not(column: string) { call.filters.push([`not:${column}`, null]); return query },
             order() { return query },
             limit() { return query },
@@ -88,4 +91,45 @@ test('[R3] ?words= 只查这几个词的链接，不管审核状态（奇心 Age
   const body = await (await get(handler, '/api/agent/reviewed-words?words=' + encodeURIComponent('待审核的,库里没有的词,没任何链接'))).json()
   assert.deepEqual(body.words.map((w: { word: string; category: string; links: unknown[] }) => [w.word, w.category, w.links.length]), [['待审核的', '游戏', 1], ['库里没有的词', '', 1]])
   assert.equal(calls.some(c => c.filters.some(([op]) => op === 'eq:review_status')), false)
+})
+
+test('[R4] 系统首页的设置：排名词也给、分类、搜索量上限、至少几条链接、不要的站点、只用排名页', async () => {
+  const page = (u: string, t = '标题') => ({ url: u, title: t, site: new URL(u).hostname })
+  const tables = {
+    keyword_volume: [
+      { keyword: '审核游戏', content_category: '游戏', content_subcategory: null, volume: 100, review_status: 'ok' },
+      { keyword: '审核大词', content_category: '游戏', content_subcategory: null, volume: 90000, review_status: 'ok' },
+      { keyword: '审核应用', content_category: '应用', content_subcategory: null, volume: 50, review_status: 'ok' },
+      { keyword: '有问题的排名词', content_category: '游戏', content_subcategory: null, volume: 300, review_status: 'issue' },
+    ],
+    keyword_rank_pages: [
+      { keyword: '审核游戏', content_category: '游戏', content_subcategory: null, volume: 100, pages: [page('https://a.com/1'), page('https://bad.com/1')] },
+      { keyword: '审核大词', content_category: '游戏', content_subcategory: null, volume: 90000, pages: [page('https://a.com/2'), page('https://b.com/2')] },
+      { keyword: '审核应用', content_category: '应用', content_subcategory: null, volume: 50, pages: [page('https://a.com/3'), page('https://b.com/3')] },
+      { keyword: '排名游戏', content_category: '游戏', content_subcategory: '角色', volume: 500, pages: [page('https://a.com/4'), page('https://m.bad.com/4'), page('https://c.com/4')] },
+      { keyword: '有问题的排名词', content_category: '游戏', content_subcategory: null, volume: 300, pages: [page('https://a.com/5'), page('https://b.com/5')] },
+    ],
+    raw_keywords: [{ keyword: '审核游戏', source_url: 'https://news.test/9' }],
+    app_settings: [{ key: 'agent_word_feed', value: JSON.stringify({ words: 'both', categories: ['游戏'], maxVolume: 1000, minLinks: 2, articleLinks: false, blockedSites: 'https://www.bad.com/x' }) }],
+  }
+  const { service } = database(tables)
+  const handler = createReviewedWordsHandler({ getService: () => service, getKeys: () => [KEY] })
+  const body = await (await get(handler, '/api/agent/reviewed-words')).json()
+  // 审核游戏：bad.com 去掉、文章页不用 → 只剩 1 条，不够 2 条不给；审核大词超过上限；审核应用不是游戏；有问题的排名词不给。
+  assert.deepEqual(body.words.map((w: { word: string; links: { url: string }[] }) => [w.word, w.links.map(l => l.url)]), [
+    ['排名游戏', ['https://a.com/4', 'https://c.com/4']],
+  ])
+  // ?words= 补链接：不管分类和搜索量，但不要的站点照样去掉。
+  const fill = await (await get(handler, '/api/agent/reviewed-words?words=' + encodeURIComponent('审核应用,审核游戏'))).json()
+  assert.deepEqual(fill.words.map((w: { word: string; links: { url: string }[] }) => [w.word, w.links.length]), [['审核应用', 2], ['审核游戏', 1]])
+})
+
+test('[R5] 设置整理：坏的值用默认；站点写法放宽、去重；两种链接都关当成都开', () => {
+  assert.deepEqual(cleanAgentFeedSettings(null), AGENT_FEED_DEFAULTS)
+  const s = cleanAgentFeedSettings({ words: 'x', categories: [], maxVolume: '-5', minLinks: 9, limit: 0, rankLinks: false, articleLinks: false, blockedSites: ['www.A.com', 'a.com', 'https://m.b.com/path', '不是域名'].join('\n') })
+  assert.equal(s.words, 'reviewed'); assert.deepEqual(s.categories, ['游戏', '应用'])
+  assert.equal(s.maxVolume, 1); assert.equal(s.minLinks, 5); assert.equal(s.limit, 1)
+  assert.equal(s.rankLinks, true); assert.equal(s.articleLinks, true)
+  assert.deepEqual(s.blockedSites, ['a.com', 'm.b.com'])
+  assert.equal(cleanAgentFeedSettings({ maxVolume: '' }).maxVolume, null)
 })
