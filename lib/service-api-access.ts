@@ -16,6 +16,8 @@ const SERVICE_AUTH_PATHS = [
   '/api/agent/keyword-library',
   // 奇心 Agent 排名词取词（只读，带下载站页面链接；同一套密钥）
   '/api/agent/ranked-pages',
+  // 奇心 Agent 取词库审核里能做的词（只读，同一套密钥）
+  '/api/agent/reviewed-words',
 ] as const
 
 export function allowsServiceAuthPath(pathname: string): boolean {

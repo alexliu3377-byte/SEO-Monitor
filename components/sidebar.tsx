@@ -52,7 +52,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       },
       {
         href: '/keyword-classification',
-        label: '词库补充',
+        label: '词库审核',
         icon: <svg className="w-[18px] h-[18px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M4 5h6v6H4V5zm10 0h6v6h-6V5zM4 15h6v4H4v-4zm10 0h6v4h-6v-4z" /></svg>,
       },
       {
@@ -173,7 +173,6 @@ const CONTENT_ITEMS: NavItem[] = [
   contentGroup('group:research', '趋势研究', findContentItem('/charts').icon, [
     contentLeaf('/charts'),
     contentLeaf('/research'),
-    contentLeaf('/keyword-classification'),
     contentLeaf('/hot-keywords'),
   ]),
   contentGroup('group:sites', '站点情报', findContentItem('/site-intel').icon, [
@@ -191,6 +190,10 @@ const CONTENT_ITEMS: NavItem[] = [
     contentLeaf('/settings'),
   ]),
   contentLeaf('/feedback'),
+  // 词库审核（负责人 2026-12-03，原来的「词库补充」）：放在最下面，单独一组。
+  contentGroup('group:wordlib', '词库', findContentItem('/keyword-classification').icon, [
+    contentLeaf('/keyword-classification'),
+  ]),
 ]
 
 

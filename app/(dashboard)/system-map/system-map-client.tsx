@@ -14,7 +14,7 @@ const mainNodes: FlowNode[] = [
   { id: 'radar', x: 400, y: 470, title: '热词雷达', lines: ['匹配自制信号条件', '汇合新增、涨排与搜索量信号'], href: '/content/hot-keywords', kind: 'main' },
   { id: 'tasks', x: 770, y: 470, title: '任务工作台', lines: ['筛选站点 → 分发 → 组员认领', '任务提交：内容与自己站点链接'], href: '/content/task-groups', kind: 'main' },
   { id: 'report', x: 1140, y: 470, title: '成效报告', lines: ['以已提交链接进行追踪', '查看收录、排名与任务成效'], href: '/content/group-report', kind: 'main' },
-  { id: 'wordlib', x: 30, y: 690, title: '词库补充', lines: ['分类、分配站点与补充状态', '资料来自关键词搜索量库'], href: '/content/keyword-classification' },
+  { id: 'wordlib', x: 30, y: 690, title: '词库审核', lines: ['审核词能不能做、定大类小类', '能做的词带链接交给奇心 Agent'], href: '/content/keyword-classification' },
   { id: 'rank', x: 400, y: 690, title: '排名与关键词搜索量库', lines: ['涨跌词、排名明细、搜索量', '作为雷达信号的补充依据'], kind: 'condition' },
   { id: 'own', x: 770, y: 690, title: '自己站点的信号条件', lines: ['已有提交、涨排 / 跌排等信号', '配合站点过滤筛选任务'], kind: 'condition' },
   { id: 'monthly', x: 30, y: 910, title: '内容发现 · 月度趋势', lines: ['竞品关键词与站点历史汇总', '观察每月内容与站点变化'], href: '/content/charts?section=monthly' },
