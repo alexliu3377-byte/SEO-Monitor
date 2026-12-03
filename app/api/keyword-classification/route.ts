@@ -5,7 +5,7 @@ import {
   isRankingKeyword,
   isValidKeywordSubcategory,
 } from '@/lib/keyword-classification'
-import { REVIEW_STATUSES, type ReviewStatus } from '@/lib/word-review'
+import { REVIEW_STATUSES, type ReviewStatus } from '@/lib/word-review-status'
 import { createClient, createServiceClient } from '@/lib/supabase-server'
 import type { UserRole } from '@/lib/user-context'
 

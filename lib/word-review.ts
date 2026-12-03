@@ -1,10 +1,6 @@
 import { timingSafeEqual } from 'node:crypto'
 import { pageKey, storedPages } from './agent-ranked-pages'
 
-// 词库审核（负责人 2026-12-03）：pending 待审核 / ok 能做 / issue 有问题。
-export const REVIEW_STATUSES = ['pending', 'ok', 'issue'] as const
-export type ReviewStatus = typeof REVIEW_STATUSES[number]
-export const REVIEW_LABELS: Record<ReviewStatus, string> = { pending: '待审核', ok: '能做', issue: '有问题' }
 
 // 给奇心 Agent 的词（/api/agent/reviewed-words，奇心 Agent「取词来源」里加成一个 API 接口）。格式就是奇心 Agent 的标准格式：
 // {words:[{word, category 游戏/应用, subcategory, volume, links:[{url, title, site}]}]}。

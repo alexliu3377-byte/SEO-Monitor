@@ -11,7 +11,7 @@ import {
   type KeywordPrimaryCategory,
 } from '@/lib/keyword-classification'
 import { buildExportCsv, type ExportRow } from '@/lib/keyword-rank-pages-csv'
-import { REVIEW_LABELS, REVIEW_STATUSES, type ReviewStatus } from '@/lib/word-review'
+import { REVIEW_LABELS, REVIEW_STATUSES, type ReviewStatus } from '@/lib/word-review-status'
 
 // 词库审核（负责人 2026-12-03，原来的「词库补充」）：审核词能不能做、是什么类别。不再按站点补充。
 // 待审核：选好大类（小类可不选）点「确认」＝能做；不能做点「标记问题」写原因。
