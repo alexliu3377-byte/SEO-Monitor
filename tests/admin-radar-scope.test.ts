@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import vm from 'node:vm'
+import ts from 'typescript'
+import * as hotRadar from '../lib/hot-radar'
+import * as radarDaily from '../lib/radar-daily'
+import * as radarDates from '../lib/radar-dates'
+import * as radarTabState from '../lib/radar-tab-state'
 import { adminRadarScopeIsSafe } from '../lib/admin-radar-scope'
 
 type Row = Record<string, unknown>
@@ -37,11 +43,72 @@ test('admin radar fails closed for empty filters and unassigned root/www aliases
   assert.equal(await adminRadarScopeIsSafe(radarService(sites, ['root', 'www']), 'admin-a', { rankDomains: ['example.com'], newDomains: [] }, true), false)
 })
 
-test('all radar endpoints enforce an admin scope and reads never rebuild caches', () => {
-  for (const path of ['hot-radar', 'radar-daily', 'wordlib']) {
-    const route = readFileSync(new URL('../app/api/' + path + '/route.ts', import.meta.url), 'utf8')
-    assert.match(route, /!groupId && profile.role === 'admin'/)
-    assert.match(route, /adminRadarScopeIsSafe/)
-    assert.doesNotMatch(route, /refreshGroupHotRadarCache/)
-  }
-})
+const groupId = '12345678-1234-4234-8234-123456789abc'
+
+for (const path of ['hot-radar', 'radar-daily', 'wordlib']) {
+  test(`${path} allows shared reads for all roles and checks membership for group reads`, async () => {
+    const source = readFileSync(new URL(`../app/api/${path}/route.ts`, import.meta.url), 'utf8')
+    assert.match(source, /adminRadarScopeIsSafe/)
+    assert.doesNotMatch(source, /refreshGroupHotRadarCache/)
+    const code = ts.transpileModule(source, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText
+
+    for (const role of [null, 'normal', 'admin', 'super']) {
+      let membershipChecks = 0
+      let sharedReads = 0
+      const service = {
+        from(table: string) {
+          const record = table === 'user_profiles' ? { role }
+            : table === 'task_groups' ? { rank_domains: ['example.com'], new_domains: ['example.com'] }
+            : { computed_at: '2026-12-04T00:00:00Z', newWords: [{ keyword: 'shared keyword' }] }
+          assert.ok(['user_profiles', 'task_groups', 'hot_radar_cache'].includes(table))
+          return {
+            select(columns: string) {
+              if (table === 'hot_radar_cache' && columns.includes('payload->')) sharedReads++
+              return this
+            },
+            eq() { return this },
+            single: async () => ({ data: record }),
+            maybeSingle: async () => ({ data: record }),
+          }
+        },
+        rpc: async (name: string, args: Record<string, unknown>) => {
+          assert.ok(['get_daily_radar_page', 'get_wordlib_cache_page'].includes(name))
+          assert.equal(args.p_group_id, null)
+          if (name === 'get_daily_radar_page') assert.equal(args.p_scope, 'global')
+          sharedReads++
+          return { data: { cacheReady: true, data: [{ keyword: 'shared keyword' }], total: 1 } }
+        },
+      }
+      const dependencies: Record<string, unknown> = {
+        'next/server': { NextResponse: { json: Response.json } },
+        '@/lib/supabase-server': {
+          createClient: async () => ({ auth: { getUser: async () => ({ data: { user: role ? { id: 'u' } : null } }) } }),
+          createServiceClient: () => service,
+        },
+        '@/lib/task-group-access': {
+          canAccessTaskGroup: async () => { membershipChecks++; return false },
+        },
+        '@/lib/admin-radar-scope': { adminRadarScopeIsSafe: () => assert.fail('Requires group membership first') },
+        '@/lib/group-hot-radar-cache': {},
+        '@/lib/hot-radar': hotRadar,
+        '@/lib/radar-daily': radarDaily,
+        '@/lib/radar-dates': radarDates,
+        '@/lib/radar-tab-state': radarTabState,
+      }
+      const exports: { GET?: (request: Request) => Promise<Response> } = {}
+      vm.runInNewContext(code, { exports, URL, console, require: (name: string) => dependencies[name] })
+      assert.ok(exports.GET)
+      const shared = await exports.GET(new Request('https://fixture.test/?tab=wordLib&sections=newWords'))
+      assert.equal(shared.status, role ? 200 : 401, `shared read for ${role}`)
+      assert.equal(sharedReads, role ? 1 : 0)
+      assert.equal(membershipChecks, 0)
+      if (role) assert.match(await shared.text(), /shared keyword/)
+      const scoped = await exports.GET(new Request(`https://fixture.test/?groupId=${groupId}`))
+      assert.equal(scoped.status, role ? 403 : 401, `group read for ${role}`)
+      assert.equal(membershipChecks, role ? 1 : 0)
+      assert.equal(sharedReads, role ? 1 : 0)
+    }
+  })
+}

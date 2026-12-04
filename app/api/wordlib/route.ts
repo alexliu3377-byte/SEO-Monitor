@@ -59,9 +59,6 @@ export async function GET(request: Request) {
     const db = createServiceClient() as any
     const { data: profile, error: profileError } = await db.from('user_profiles').select('role').eq('id', user.id).maybeSingle()
     if (profileError || !profile) throw profileError ?? new Error('Profile not found')
-    if (!groupId && profile.role === 'admin') {
-      return NextResponse.json({ error: '管理员必须在授权分组内查看词库资料' }, { status: 403 })
-    }
     let expectedHash: string | null = null
     if (groupId) {
       const { data: group, error: groupError } = await db.from('task_groups').select('rank_domains,new_domains').eq('id', groupId).maybeSingle()

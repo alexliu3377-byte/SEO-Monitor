@@ -44,9 +44,6 @@ export async function GET(req: Request) {
   try {
     const { data: profile, error: profileError } = await db.from('user_profiles').select('role').eq('id',user.id).single()
     if (profileError || !profile) throw profileError ?? new Error('Profile not found')
-    if (!groupId && profile.role === 'admin') {
-      return NextResponse.json({ error: '管理员必须在授权分组内查看热词资料' }, { status: 403 })
-    }
     // Cache hits inspect the tiny global version, not its entire JSON payload.
     const { data: global, error: globalError } = await db.from('hot_radar_cache')
       .select('computed_at,section_updated_at,failed_sections,source_data_date,source_complete,source_warnings').eq('id','latest').maybeSingle()

@@ -26,9 +26,6 @@ export async function GET(request: Request) {
   try {
     const { data: profile, error: pe } = await db.from('user_profiles').select('role').eq('id', user.id).single()
     if (pe || !profile) throw pe ?? new Error('Profile not found')
-    if (!groupId && profile.role === 'admin') {
-      return NextResponse.json({ error: '管理员必须在授权分组内查看雷达资料' }, { status: 403 })
-    }
     let scope = radarScope()
     if (groupId) {
       const { data: group, error: ge } = await db.from('task_groups').select('rank_domains,new_domains').eq('id', groupId).maybeSingle()
