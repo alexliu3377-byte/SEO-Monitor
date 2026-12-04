@@ -88,3 +88,9 @@ test('radar only materializes the selected section and numbers the limited page'
   assert.match(sql, /row_number\(\) over\(\) as position from paged/)
   assert.doesNotMatch(sql, /delete from|update radar_daily_cache|truncate|alter default privileges/i)
 })
+
+test('a failed radar refresh does not skip daily or monthly snapshots', () => {
+  const workflow = readFileSync('.github/workflows/derived-crawl-data.yml', 'utf8')
+  assert.match(workflow, /Refresh seven daily snapshots[^\n]*\n\s+if:.*!cancelled\(\)/)
+  assert.match(workflow, /monthly_trend_refresh:\s*needs: post_index_refresh\s*if:.*!cancelled\(\)/)
+})

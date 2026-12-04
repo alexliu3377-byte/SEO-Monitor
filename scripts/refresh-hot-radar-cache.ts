@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { refreshHotRadarCaches } from '../lib/hot-radar-refresh'
+import { computeGlobalWordLibraryOnRunner } from '../lib/word-library-worker'
 
 async function main() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL
@@ -12,7 +13,10 @@ async function main() {
   if ((dateIndex >= 0 || equalsDateArgument !== undefined) && !dateArgument) throw new Error('--date requires YYYY-MM-DD')
   const sourceDate = dateArgument || process.env.DATA_DATE || undefined
   const service = createClient(url, secret, { auth: { persistSession: false, autoRefreshToken: false } })
-  const result = await refreshHotRadarCaches(service, { sourceDate })
+  const result = await refreshHotRadarCaches(service, {
+    sourceDate,
+    computeWordLibrary: () => computeGlobalWordLibraryOnRunner(service),
+  })
   console.log(JSON.stringify(result))
   // Source warnings describe incomplete inputs, not a failed calculation.
   // Available data and later jobs remain usable when sourceComplete=false.

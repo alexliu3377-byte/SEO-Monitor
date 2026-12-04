@@ -352,12 +352,12 @@ async function runStage2(reportId: string) {
     supabase.from('task_groups').select('id, name').then((r: { data: { id: string; name: string }[] | null }) => r.data ?? []),
     computeOpportunityGaps(supabase, periodStart, periodEnd),
   ])
-  const ownSummaries = await Promise.all(
-    groups.map(async (g: { id: string; name: string }) => ({
-      group_id: g.id, group_name: g.name,
-      ...(await fetchGroupEffectivenessSummary(supabase, g.id, periodStart, periodEnd)),
-    }))
-  )
+  const ownSummaries = []
+  for (const group of groups) {
+    console.log('读取研究报告分组成效')
+    const summary = await fetchGroupEffectivenessSummary(supabase, group.id, periodStart, periodEnd)
+    ownSummaries.push({ group_id: group.id, group_name: group.name, ...summary })
+  }
 
   // 大环境输入——这段时间 environment_segments_daily + environment_daily 全部行，
   // 存进 environment_input 做历史快照（不依赖以后这两张表算法有没有变过）。

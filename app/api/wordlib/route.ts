@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server'
 import { createClient, createServiceClient } from '@/lib/supabase-server'
 import { canAccessTaskGroup } from '@/lib/task-group-access'
-import { groupHotRadarFilterHash, refreshGroupHotRadarCache } from '@/lib/group-hot-radar-cache'
+import { groupHotRadarFilterHash } from '@/lib/group-hot-radar-cache'
 import type { UserRole } from '@/lib/user-context'
+import { adminRadarScopeIsSafe } from '@/lib/admin-radar-scope'
 
 export const maxDuration = 60
 
@@ -56,17 +57,24 @@ export async function GET(request: Request) {
     const pageSize = integerParam(params.get('pageSize'), 20, 1, 100)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const db = createServiceClient() as any
+    const { data: profile, error: profileError } = await db.from('user_profiles').select('role').eq('id', user.id).maybeSingle()
+    if (profileError || !profile) throw profileError ?? new Error('Profile not found')
+    if (!groupId && profile.role === 'admin') {
+      return NextResponse.json({ error: '管理员必须在授权分组内查看词库资料' }, { status: 403 })
+    }
     let expectedHash: string | null = null
     if (groupId) {
-      const [{ data: profile, error: profileError }, { data: group, error: groupError }] = await Promise.all([
-        db.from('user_profiles').select('role').eq('id', user.id).maybeSingle(),
-        db.from('task_groups').select('rank_domains,new_domains').eq('id', groupId).maybeSingle(),
-      ])
-      if (profileError) throw profileError
+      const { data: group, error: groupError } = await db.from('task_groups').select('rank_domains,new_domains').eq('id', groupId).maybeSingle()
       if (groupError) throw groupError
       if (!group) return NextResponse.json({ error: 'Task group not found' }, { status: 404 })
-      if (!await canAccessTaskGroup(db, user.id, (profile?.role ?? 'normal') as UserRole, groupId)) {
+      if (!await canAccessTaskGroup(db, user.id, profile.role as UserRole, groupId)) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+      }
+      if (profile.role === 'admin' && !await adminRadarScopeIsSafe(db, user.id, {
+        rankDomains: group.rank_domains,
+        newDomains: group.new_domains,
+      }, true)) {
+        return NextResponse.json({ error: '该分组没有可安全隔离的词库站点范围' }, { status: 403 })
       }
       expectedHash = groupHotRadarFilterHash({ rankDomains: group.rank_domains ?? [], newDomains: group.new_domains ?? [] })
     }
@@ -93,15 +101,9 @@ export async function GET(request: Request) {
       }
       return data as WordLibraryPage
     }
-    let result = await readPage()
-    if (!result.cacheReady && groupId) {
-      // Only a new group or an edited site scope needs a rebuild. Normal page
-      // loads leave the large cache payload inside PostgreSQL.
-      await refreshGroupHotRadarCache(db, groupId)
-      result = await readPage()
-    }
+    const result = await readPage()
     if (!result.cacheReady) {
-      return NextResponse.json({ error: '词库资料尚未生成，请稍后重试' }, { status: 503 })
+      return NextResponse.json({ error: '词库资料尚未生成，请稍后重试' }, { status: 503, headers: { 'Retry-After': '300' } })
     }
     return NextResponse.json({
       data: result.data, total: result.total, page: result.page, pageSize: result.pageSize,

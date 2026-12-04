@@ -1,4 +1,4 @@
-import { app as googlePlayApp, list as googlePlayList, type App as GooglePlayApp } from '@mradex77/google-play-scraper'
+import { app as googlePlayApp, list as googlePlayList, search as googlePlaySearch, type App as GooglePlayApp } from '@mradex77/google-play-scraper'
 import type { ExtractedAppUpdate } from './app-update-extractor'
 import { cleanAppUpdateMultiline, cleanAppUpdateText, normalizeAppVersion } from './app-updates'
 
@@ -62,6 +62,12 @@ export async function fetchGooglePlayApp(packageId: string, country = 'us', lang
 
 export async function fetchGooglePlayUpdate(packageId: string, country = 'us', lang = 'en') {
   return googlePlayAppToUpdate(await fetchGooglePlayApp(packageId, country, lang))
+}
+
+export async function searchGooglePlayApps(term: string, country: string, lang: string, limit = 6): Promise<GooglePlayApp[]> {
+  const results = await googlePlaySearch({ term, num: Math.min(12, Math.max(1, limit)),
+    fullDetail: true, country, lang, throttle: 0.25 })
+  return results.filter(result => 'version' in result) as GooglePlayApp[]
 }
 
 export async function fetchGooglePlayChart(

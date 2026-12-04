@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ExtractedAppUpdate } from './app-update-extractor'
+import { googlePlayLocaleFromUrl } from './google-play'
 
 export type MarketplaceApp = {
   name: string
@@ -9,6 +10,7 @@ export type MarketplaceApp = {
   sourceType: 'google_play' | 'taptap'
   sourceUrl: string
   releases: ExtractedAppUpdate[]
+  reviewBeforeTracking?: boolean
 }
 
 export async function importMarketplaceApps(
@@ -37,20 +39,27 @@ export async function importMarketplaceApps(
       const created = await service.from('app_update_apps').insert({
         name, platform: item.platform,
         package_identifier: item.packageIdentifier.slice(0, 255), created_by: actor,
+        ...(item.reviewBeforeTracking ? { status: 'paused' } : {}),
       }).select('id').single()
       if (created.error || !created.data) throw new Error(`新增应用失败：${created.error?.message ?? '未知错误'}`)
       appId = created.data.id as string
       appsCreated += 1
     }
 
-    let { data: source, error: sourceError } = await service.from('app_update_sources')
-      .select('id').eq('app_id', appId).eq('source_type', item.sourceType).limit(1).maybeSingle()
+    const { data: sources, error: sourceError } = await service.from('app_update_sources')
+      .select('id, source_url').eq('app_id', appId).eq('source_type', item.sourceType).order('id')
     if (sourceError) throw new Error(`检查应用来源失败：${sourceError.message}`)
+    const targetLocale = googlePlayLocaleFromUrl(item.sourceUrl)
+    let source = sources?.find(row => {
+      if (item.sourceType !== 'google_play') return true
+      const locale = googlePlayLocaleFromUrl(row.source_url)
+      return locale.country === targetLocale.country && locale.lang === targetLocale.lang
+    })
     if (!source) {
       const created = await service.from('app_update_sources').insert({
         app_id: appId, source_name: item.sourceName, source_type: item.sourceType,
         source_url: item.sourceUrl, created_by: actor,
-      }).select('id').single()
+      }).select('id, source_url').single()
       if (created.error || !created.data) throw new Error(`新增应用来源失败：${created.error?.message ?? '未知错误'}`)
       source = created.data
     }

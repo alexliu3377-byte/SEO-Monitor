@@ -20,7 +20,7 @@ export function groupMatchesAssignedSites(groupDomains: string[] | null | undefi
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function getAssignedSiteDomains(service: any, userId: string): Promise<Set<string>> {
+export async function getAssignedSiteDomains(service: any, userId: string, exact = false): Promise<Set<string>> {
   const { data: grants, error: grantError } = await service.from('user_site_access')
     .select('site_id').eq('user_id', userId)
   if (grantError) throw new Error('Unable to load assigned sites')
@@ -29,7 +29,9 @@ export async function getAssignedSiteDomains(service: any, userId: string): Prom
 
   const { data: sites, error: siteError } = await service.from('sites').select('domain').in('id', siteIds)
   if (siteError) throw new Error('Unable to resolve assigned sites')
-  return new Set(((sites ?? []) as { domain: string }[]).map(site => normalizeDomain(site.domain)).filter(Boolean))
+  return new Set(((sites ?? []) as { domain: string }[]).map(site => exact
+    ? site.domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/\.$/, '')
+    : normalizeDomain(site.domain)).filter(Boolean))
 }
 
 export function filterTaskGroupsForCaller<T extends GroupWithSites>(

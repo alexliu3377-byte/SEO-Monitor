@@ -56,16 +56,17 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: npx tsx scripts/refresh-hot-radar-cache.ts
       - name: Refresh seven daily snapshots including today after final retries
+        if: ${{ !cancelled() }}
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: npx tsx scripts/refresh-daily-radar-cache.ts --days=7
 
-  # Keep this separate from environment/hot-radar refreshes: a slow monthly
-  # aggregate must not make post_index_refresh fail and block keyword classification.
+  # The parent only calls this workflow after source processing. Wait for
+  # radar work to stop competing for the database, even if it failed.
   monthly_trend_refresh:
     needs: post_index_refresh
-    if: ${{ needs.post_index_refresh.result == 'success' }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:

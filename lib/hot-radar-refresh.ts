@@ -3,11 +3,17 @@ import { refreshAllGroupHotRadarCaches } from './group-hot-radar-cache'
 import { checkDatabaseResult, DAILY_CRAWL_DEPENDENCIES } from './crawl-reliability'
 import { crawlSourceStatus, isValidSourceDate, malaysiaSourceDate, type CrawlSourceCompletion } from './crawl-source-status'
 
+function cacheErrorMessage(error: unknown) {
+  const message = error instanceof Error ? error.message : (JSON.stringify(error) ?? String(error))
+  return message.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').slice(0, 300)
+}
+
 // Shared cache calculation can run on a worker with no Vercel request timeout.
 // Keep timestamps for failed sections so retained old data never looks fresh.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function refreshHotRadarCaches(service: any, options: {
   compute?: () => Promise<HotRadarComputeResult>
+  computeWordLibrary?: () => Promise<unknown>
   refreshGroups?: typeof refreshAllGroupHotRadarCaches
   now?: string
   sourceDate?: string
@@ -49,22 +55,31 @@ export async function refreshHotRadarCaches(service: any, options: {
   }), 'write hot radar cache')
 
   let refreshedGroups = 0
+  let wordLibraryWarning: string | null = null
   let groupCacheWarning: string | null = null
   try {
-    const { data: wordlib } = checkDatabaseResult(await service.rpc('compute_scoped_wordlib'), 'compute word library')
+    const wordlib = options.computeWordLibrary
+      ? await options.computeWordLibrary()
+      : checkDatabaseResult(await service.rpc('compute_scoped_wordlib'), 'compute word library').data
     if (!Array.isArray(wordlib)) throw new Error('Invalid word library result')
     checkDatabaseResult(await service.from('wordlib_cache').upsert({
       id: 'latest', payload: wordlib, computed_at: computedAt,
     }), 'write word library cache')
-    refreshedGroups = await (options.refreshGroups ?? refreshAllGroupHotRadarCaches)(service, finalPayload, computedAt,sectionUpdatedAt)
   } catch (error) {
-    const message = error instanceof Error ? error.message : JSON.stringify(error)
-    groupCacheWarning = message.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').slice(0,300)
-    console.warn(`::warning::Word library/group cache refresh failed; previous good rows retained: ${groupCacheWarning}`)
+    wordLibraryWarning = cacheErrorMessage(error)
+    console.warn('::warning::Word library refresh failed; previous good rows retained: ' + wordLibraryWarning)
   }
+
+  try {
+    refreshedGroups = await (options.refreshGroups ?? refreshAllGroupHotRadarCaches)(service, finalPayload, computedAt, sectionUpdatedAt)
+  } catch (error) {
+    groupCacheWarning = cacheErrorMessage(error)
+    console.warn('::warning::Group radar refresh failed: ' + groupCacheWarning)
+  }
+
   return {
-    success: true, complete: failedSections.length === 0 && !groupCacheWarning,
-    computed_at: computedAt, failedSections, refreshedGroups, groupCacheWarning,
+    success: true, complete: failedSections.length === 0 && !wordLibraryWarning && !groupCacheWarning,
+    computed_at: computedAt, failedSections, refreshedGroups, wordLibraryWarning, groupCacheWarning,
     sourceDataDate, ...sourceStatus,
     counts: Object.fromEntries(HOT_RADAR_SECTIONS.map(section => [section, finalPayload[section].length])),
   }

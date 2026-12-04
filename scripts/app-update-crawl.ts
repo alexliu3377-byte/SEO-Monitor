@@ -11,6 +11,7 @@ import {
 import { fetchPublicUrl } from '../lib/safe-remote-url'
 import { fetchGooglePlayUpdate, googlePlayLocaleFromUrl, googlePlayPackageFromUrl } from '../lib/google-play'
 import { fetchTapTapUpdates, tapTapAppIdFromUrl } from '../lib/taptap'
+import { APP_MARKET_SOURCE_FILTER, isTrackedMarketSource } from '../lib/app-market-policy'
 
 type SourceRow = {
   id: string
@@ -68,12 +69,13 @@ async function main() {
     .select('id, app_id, source_url, source_name, source_type, extractor_config, app_update_apps!inner(id, name, status)')
     .eq('enabled', true)
     .eq('app_update_apps.status', 'active')
+    .or(APP_MARKET_SOURCE_FILTER)
     .order('last_checked_at', { ascending: true, nullsFirst: true })
     .limit(limit)
   if (appId) query = query.eq('app_id', appId)
   const { data, error } = await query
   if (error) throw new Error(`读取应用来源失败：${error.message}`)
-  const sources = (data ?? []) as unknown as SourceRow[]
+  const sources = ((data ?? []) as unknown as SourceRow[]).filter(source => isTrackedMarketSource(source.source_type, source.source_url))
   console.log(`本轮需要检查 ${sources.length} 个更新来源`)
   let failedSources = 0
 
@@ -104,6 +106,7 @@ async function main() {
           country
         )
         const current = appStoreRows[0] ? appStoreResultToUpdate(appStoreRows[0]) : null
+        if (!current) throw new Error('应用在当前 App Store 地区不可用')
         const history = await fetchAppStoreVersionHistory(appStoreId, country, 5)
         const byVersion = new Map(history.map(release => [release.normalizedVersion, release]))
         if (current) {
@@ -214,7 +217,8 @@ async function main() {
     if (index < sources.length - 1) await new Promise(resolve => setTimeout(resolve, 4_000))
   }
 
-  console.log(`本轮完成：成功 ${sources.length - failedSources}，失败 ${failedSources}`)
+  console.log(JSON.stringify({ checked: sources.length, succeeded: sources.length - failedSources, failed: failedSources, complete: failedSources === 0 }))
+  if (failedSources) console.warn('::warning::应用更新部分来源失败 '+failedSources+'/'+sources.length+'，详情见应用更新中心抓取记录')
   if (sources.length > 0 && failedSources >= Math.max(1, Math.ceil(sources.length / 2))) {
     throw new Error(`本轮有 ${failedSources}/${sources.length} 个来源抓取失败，请查看应用更新中心的抓取记录`)
   }

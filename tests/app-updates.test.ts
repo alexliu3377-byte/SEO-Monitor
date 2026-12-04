@@ -15,6 +15,7 @@ import {
   parseAppStoreVersionHistoryHtml,
 } from '../lib/app-store'
 import { appStoreDailyDiscoveryPlan } from '../lib/app-store-discovery'
+import { isTrackedMarketSource } from '../lib/app-market-policy'
 import { normalizeAppStoreImportName } from '../lib/app-store-import'
 import { googlePlayAppToUpdate, googlePlayPackageFromUrl } from '../lib/google-play'
 import { parseTapTapAppHtml, tapTapAppIdFromUrl } from '../lib/taptap'
@@ -98,7 +99,8 @@ test('App Store discovery plan is deterministic and bounded for a day', () => {
   assert.deepEqual(first, second)
   assert.equal(first.terms.length, 12)
   assert.deepEqual(first.charts, ['top-free', 'top-paid'])
-  assert.match(first.country, /^[a-z]{2}$/)
+  assert.equal(first.country, 'cn')
+  assert.ok(first.terms.every(term => term.length > 1 && /[\u3400-\u9fff]/.test(term)))
 })
 
 test('App Store mixed discovery reserves half of the searches for games', () => {
@@ -184,4 +186,13 @@ test('TapTap parses public version entries and never stores a download URL', () 
   assert.equal(result.title, '示例游戏')
   assert.equal(result.releases[0].normalizedVersion, '1.2.3')
   assert.equal(result.releases[0].downloadUrl, null)
+})
+
+test('automatic checks select Apple CN and Google Play MY Chinese without touching older regions', () => {
+  assert.equal(isTrackedMarketSource('app_store', 'https://apps.apple.com/cn/app/test/id123'), true)
+  assert.equal(isTrackedMarketSource('app_store', 'https://apps.apple.com/hk/app/test/id123'), false)
+  assert.equal(isTrackedMarketSource('google_play', 'https://play.google.com/store/apps/details?id=com.test.app&hl=zh-CN&gl=my'), true)
+  assert.equal(isTrackedMarketSource('google_play', 'https://play.google.com/store/apps/details?id=com.test.app&hl=en&gl=my'), false)
+  assert.equal(isTrackedMarketSource('google_play', 'https://play.google.com/store/apps/details?id=com.test.app&hl=zh-CN&gl=us'), false)
+  assert.equal(isTrackedMarketSource('official', 'https://example.test/notes'), true)
 })

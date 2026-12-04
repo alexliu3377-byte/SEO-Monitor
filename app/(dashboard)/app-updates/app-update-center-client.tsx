@@ -1,6 +1,7 @@
 'use client'
 
 import { PageNumberInput } from '@/components/page-number-input'
+import { isTrackedMarketSource } from '@/lib/app-market-policy'
 
 import { useCallback, useDeferredValue, useEffect, useState } from 'react'
 
@@ -81,7 +82,6 @@ export default function AppUpdateCenterClient({ canManage }: { canManage: boolea
   const [targetOpen, setTargetOpen] = useState(false)
   const [discoveryOpen, setDiscoveryOpen] = useState<DiscoveryTarget | null>(null)
   const [discoveryEntries, setDiscoveryEntries] = useState('')
-  const [discoveryCountry, setDiscoveryCountry] = useState('cn')
   const [sourceApp, setSourceApp] = useState<AppRow | null>(null)
   const [form, setForm] = useState<FormState>(EMPTY_FORM)
   const [saving, setSaving] = useState(false)
@@ -146,6 +146,22 @@ export default function AppUpdateCenterClient({ canManage }: { canManage: boolea
       setTargetOpen(false); setSourceApp(null); setForm(EMPTY_FORM); await load()
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : '保存失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function startTracking(id: string) {
+    setSaving(true)
+    setError('')
+    try {
+      const response = await fetch('/api/app-updates/' + id, { method: 'PATCH' })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || '开启跟踪失败')
+      await load()
+      setNotice('已开启版本跟踪')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '开启跟踪失败')
     } finally {
       setSaving(false)
     }
@@ -219,7 +235,7 @@ export default function AppUpdateCenterClient({ canManage }: { canManage: boolea
     try {
       const response = await fetch('/api/app-updates/discover', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target, country: discoveryCountry, entries: discoveryEntries }),
+        body: JSON.stringify({ target, entries: discoveryEntries }),
       })
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || '应用发现失败')
@@ -257,7 +273,7 @@ export default function AppUpdateCenterClient({ canManage }: { canManage: boolea
             <p className="mt-2 text-sm text-slate-500">集中发现应用新版本、审核更新日志并批量导出。</p>
           </div>
           {canManage && <div className="flex flex-wrap items-center justify-end gap-2">
-            {([['app_store', '发现AppStore新应用'], ['google_play', '发现GooglePlay新应用'], ['taptap', '发现TapTap新应用']] as const).map(([target, label]) => <button key={target} type="button" disabled={discovering !== null} onClick={() => { setDiscoveryOpen(target); setDiscoveryCountry(target === 'app_store' ? 'cn' : 'us'); setDiscoveryEntries(''); setError(''); setNotice('') }} className="h-10 whitespace-nowrap rounded-lg border border-blue-200 bg-white px-4 text-sm font-semibold text-blue-700 hover:border-blue-400 hover:bg-blue-50 disabled:opacity-50">{label}</button>)}
+            {([['app_store', '发现AppStore新应用'], ['google_play', '发现GooglePlay新应用'], ['taptap', '发现TapTap新应用']] as const).map(([target, label]) => <button key={target} type="button" disabled={discovering !== null} onClick={() => { setDiscoveryOpen(target); setDiscoveryEntries(''); setError(''); setNotice('') }} className="h-10 whitespace-nowrap rounded-lg border border-blue-200 bg-white px-4 text-sm font-semibold text-blue-700 hover:border-blue-400 hover:bg-blue-50 disabled:opacity-50">{label}</button>)}
             <button type="button" onClick={openNewTarget} className="h-10 whitespace-nowrap rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700">手工建立应用</button>
           </div>}
         </div>
@@ -297,7 +313,7 @@ export default function AppUpdateCenterClient({ canManage }: { canManage: boolea
               {releases.length === 0 ? <tr><td colSpan={8} className="py-20 text-center text-sm text-slate-400">没有符合条件的应用更新。</td></tr> : releases.map(release => { const meta = REVIEW_META[release.review_status]; return <tr key={release.app_id} className="hover:bg-blue-50/30"><td className="px-5 py-4"><input type="checkbox" aria-label={`选择 ${release.app_name}`} checked={selectedIds.includes(release.app_id)} onChange={event => setSelectedIds(current => event.target.checked ? [...new Set([...current, release.app_id])] : current.filter(id => id !== release.app_id))} /></td><td className="px-3 py-4"><p className="truncate text-sm font-semibold text-slate-900">{release.app_name}</p><p className="mt-1 text-xs text-slate-400">{PLATFORM_LABELS[release.app_platform] ?? release.app_platform} · 点击查看历史版本</p></td><td className="px-3 py-4"><p className="font-mono text-sm font-semibold text-slate-800">{release.version}</p><p className="mt-1 text-xs text-slate-400">{release.release_date ?? release.package_size ?? '日期未知'}</p></td><td className="px-3 py-4"><p className="line-clamp-2 text-sm leading-6 text-slate-600">{release.changelog || '未提取到更新日志'}</p></td><td className="px-3 py-4 text-sm text-slate-600">{release.source_name}</td><td className="px-3 py-4"><span className={`rounded-full border px-2.5 py-1 text-xs ${meta.className}`}>{meta.label}</span></td><td className="px-3 py-4 text-xs text-slate-500">{formatTime(release.discovered_at)}</td><td className="px-3 py-4"><button onClick={() => openDetail(release)} className="h-9 rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:border-blue-300 hover:text-blue-700">查看</button></td></tr> })}
             </tbody></table></div>
           ) : tab === 'apps' ? (
-            <div className="overflow-x-auto"><table className="w-full min-w-[850px]"><thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="px-5 py-3">应用</th><th className="px-4 py-3">已通过版本</th><th className="px-4 py-3">抓取来源</th><th className="px-4 py-3">最近检查</th><th className="px-5 py-3 text-right">操作</th></tr></thead><tbody className="divide-y divide-slate-100">{apps.length === 0 ? <tr><td colSpan={5} className="py-20 text-center text-sm text-slate-400">没有符合条件的应用</td></tr> : apps.map(app => { const appSources = sources.filter(source => source.app_id === app.id); const latestCheck = appSources.map(source => source.last_checked_at).filter(Boolean).sort().at(-1) ?? null; return <tr key={app.id}><td className="px-5 py-4"><p className="text-sm font-semibold text-slate-900">{app.name}</p><p className="mt-1 text-xs text-slate-400">{PLATFORM_LABELS[app.platform]}{app.package_identifier ? ` · ${app.package_identifier}` : ''}</p></td><td className="px-4 py-4 font-mono text-sm text-slate-700">{app.latest_approved_version ?? '—'}</td><td className="px-4 py-4"><div className="flex flex-wrap gap-1.5">{appSources.map(source => <a key={source.id} href={source.source_url} target="_blank" rel="noreferrer" title={source.last_error ?? source.source_url} className={`rounded px-2 py-1 text-xs ${source.last_status === 'error' ? 'bg-red-50 text-red-600' : 'bg-slate-100 text-slate-600'}`}>{source.source_name}</a>)}</div></td><td className="px-4 py-4 text-sm text-slate-500">{formatTime(latestCheck)}</td><td className="px-5 py-4 text-right"><button onClick={() => openNewSource(app)} className="h-9 rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:border-blue-300 hover:text-blue-700">添加来源</button></td></tr> })}</tbody></table></div>
+            <div className="overflow-x-auto"><table className="w-full min-w-[850px]"><thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="px-5 py-3">应用</th><th className="px-4 py-3">已通过版本</th><th className="px-4 py-3">抓取来源</th><th className="px-4 py-3">最近检查</th><th className="px-5 py-3 text-right">操作</th></tr></thead><tbody className="divide-y divide-slate-100">{apps.length === 0 ? <tr><td colSpan={5} className="py-20 text-center text-sm text-slate-400">没有符合条件的应用</td></tr> : apps.map(app => { const appSources = sources.filter(source => source.app_id === app.id); const latestCheck = appSources.map(source => source.last_checked_at).filter(Boolean).sort().at(-1) ?? null; return <tr key={app.id}><td className="px-5 py-4"><p className="text-sm font-semibold text-slate-900">{app.name}</p><p className="mt-1 text-xs text-slate-400">{PLATFORM_LABELS[app.platform]}{app.status === 'paused' ? ' · 待开启跟踪' : ''}{app.package_identifier ? ` · ${app.package_identifier}` : ''}</p></td><td className="px-4 py-4 font-mono text-sm text-slate-700">{app.latest_approved_version ?? '—'}</td><td className="px-4 py-4"><div className="flex flex-wrap gap-1.5">{appSources.map(source => <a key={source.id} href={source.source_url} target="_blank" rel="noreferrer" title={source.last_error ?? source.source_url} className={`rounded px-2 py-1 text-xs ${source.last_status === 'error' ? 'bg-red-50 text-red-600' : 'bg-slate-100 text-slate-600'}`}>{source.source_name}{!isTrackedMarketSource(source.source_type, source.source_url) ? ' · 仅历史' : ''}</a>)}</div></td><td className="px-4 py-4 text-sm text-slate-500">{formatTime(latestCheck)}</td><td className="px-5 py-4 text-right">{canManage && app.status === 'paused' && <button disabled={saving} onClick={() => startTracking(app.id)} className="mr-2 h-9 rounded-lg border border-emerald-200 px-3 text-sm text-emerald-700 disabled:opacity-50">开启跟踪</button>}<button onClick={() => openNewSource(app)} className="h-9 rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:border-blue-300 hover:text-blue-700">添加来源</button></td></tr> })}</tbody></table></div>
           ) : (
             <div className="overflow-x-auto"><table className="w-full min-w-[800px]"><thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="px-5 py-3">开始时间</th><th className="px-4 py-3">应用</th><th className="px-4 py-3">来源</th><th className="px-4 py-3">结果</th><th className="px-4 py-3">发现版本</th><th className="px-5 py-3">错误</th></tr></thead><tbody className="divide-y divide-slate-100">{runs.length === 0 ? <tr><td colSpan={6} className="py-20 text-center text-sm text-slate-400">没有符合条件的运行记录</td></tr> : runs.map(run => <tr key={run.id}><td className="px-5 py-4 text-sm text-slate-500">{formatTime(run.started_at)}</td><td className="px-4 py-4 text-sm font-medium text-slate-800">{run.app_name}</td><td className="px-4 py-4 text-sm text-slate-600">{run.source_name}</td><td className="px-4 py-4 text-sm text-slate-600">{{ running: '运行中', completed: '发现新版本', no_change: '没有变化', failed: '失败' }[run.status] ?? run.status}</td><td className="px-4 py-4 font-mono text-sm text-slate-700">{run.discovered_version ?? '—'}</td><td className="max-w-sm px-5 py-4 text-sm text-red-600"><p className="truncate" title={run.error_message ?? ''}>{run.error_message ?? '—'}</p></td></tr>)}</tbody></table></div>
           )}
@@ -312,7 +328,7 @@ export default function AppUpdateCenterClient({ canManage }: { canManage: boolea
             <button type="button" onClick={() => setDiscoveryOpen(null)} className="h-9 w-9 rounded-lg text-slate-400 hover:bg-slate-100" aria-label="关闭">✕</button>
           </div>
           <div className="space-y-4 px-6 py-5">
-            {discoveryOpen !== 'taptap' && <label className="block text-sm font-medium text-slate-700">商店地区<select value={discoveryCountry} onChange={event => setDiscoveryCountry(event.target.value)} className="mt-2 h-11 w-full rounded-lg border border-slate-200 px-3"><option value={discoveryOpen === 'app_store' ? 'cn' : 'us'}>{discoveryOpen === 'app_store' ? '中国大陆' : '美国'}</option><option value="my">马来西亚</option><option value="sg">新加坡</option>{discoveryOpen === 'app_store' && <><option value="us">美国</option><option value="hk">中国香港</option><option value="tw">中国台湾</option></>}</select></label>}
+            {discoveryOpen !== 'taptap' && <p className="text-sm text-slate-600">地区：{discoveryOpen === 'app_store' ? '中国大陆' : '马来西亚（简体中文）'}。其他地区的历史版本仍可查看。</p>}
             <label className="block text-sm font-medium text-slate-700">{{ app_store: 'App Store 链接或 Apple ID（可不填）', google_play: 'Google Play 链接或包名（可不填）', taptap: 'TapTap 链接或应用 ID（可不填）' }[discoveryOpen]}<textarea value={discoveryEntries} onChange={event => setDiscoveryEntries(event.target.value)} rows={6} placeholder={{ app_store: 'https://apps.apple.com/.../id123456789\n987654321', google_play: 'https://play.google.com/store/apps/details?id=com.example.app\ncom.example.app', taptap: 'https://www.taptap.cn/app/123456\n123456' }[discoveryOpen]} className="mt-2 w-full resize-y rounded-lg border border-slate-200 px-3 py-3 font-mono text-sm outline-none focus:border-blue-400" /></label>
             <div className="rounded-lg border border-blue-100 bg-blue-50 px-3 py-2.5 text-xs leading-5 text-blue-800">{discoveryEntries.trim() ? '本次只会查询并导入上面填写的应用。' : '本次会从该商店排行榜自动发现新应用，已有应用会跳过，并更新版本资料。'}</div>
           </div>

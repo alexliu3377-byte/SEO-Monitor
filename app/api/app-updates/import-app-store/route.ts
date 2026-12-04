@@ -15,9 +15,7 @@ export async function POST(request: Request) {
   if (!access.ok) return access.response
 
   const body = await request.json().catch(() => null) as Record<string, unknown> | null
-  const country = typeof body?.country === 'string' && /^[a-z]{2}$/i.test(body.country)
-    ? body.country.toLowerCase()
-    : 'cn'
+  const country = 'cn'
   const chart = isAppStoreChart(body?.chart) ? body.chart : null
   const limit = Math.min(100, Math.max(10, Number(body?.limit) || 100))
   let ids = parseAppStoreIds(body?.entries)

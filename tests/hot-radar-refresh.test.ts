@@ -46,7 +46,7 @@ test('first-run source failure cannot publish empty caches', async () => {
   assert.deepEqual(writes, {})
 })
 
-test('wordlib failure leaves its good cache and group rows untouched and reports incomplete', async () => {
+test('wordlib failure retains its cache and allows the independent group refresh', async () => {
   const { service, writes } = cacheDb({ payload: fresh }, { message: 'wordlib timeout' })
   let groupsCalled = false
   const result = await refreshHotRadarCaches(service, {
@@ -54,8 +54,8 @@ test('wordlib failure leaves its good cache and group rows untouched and reports
     refreshGroups: async () => { groupsCalled = true; return 1 },
   })
   assert.equal(result.complete, false)
-  assert.match(result.groupCacheWarning || '', /wordlib timeout/)
-  assert.equal(groupsCalled, false)
+  assert.match(result.wordLibraryWarning || '', /wordlib timeout/)
+  assert.equal(groupsCalled, true)
   assert.equal(Object.hasOwn(writes, 'wordlib_cache'), false)
 })
 

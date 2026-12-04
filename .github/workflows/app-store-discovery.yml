@@ -6,10 +6,6 @@ on:
     - cron: '17 19 * * *'
   workflow_dispatch:
     inputs:
-      country:
-        description: '商店地区；留空时每天自动轮换 CN/HK/TW/MY/SG/US/JP'
-        required: false
-        default: ''
       queryCount:
         description: '本轮搜索词数量（1-12，建议 12）'
         required: false
@@ -48,8 +44,7 @@ jobs:
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          DISCOVERY_COUNTRY: ${{ github.event.inputs.country }}
           QUERY_COUNT: ${{ github.event.inputs.queryCount || '12' }}
           DISCOVERY_MODE: ${{ github.event.inputs.mode || 'mixed' }}
           INCLUDE_CHARTS: ${{ github.event_name == 'schedule' && 'true' || github.event.inputs.includeCharts }}
-        run: npx tsx scripts/app-store-discover.ts --country="$DISCOVERY_COUNTRY" --query-count="$QUERY_COUNT" --mode="$DISCOVERY_MODE" --include-charts="$INCLUDE_CHARTS"
+        run: npx tsx scripts/app-store-discover.ts --query-count="$QUERY_COUNT" --mode="$DISCOVERY_MODE" --include-charts="$INCLUDE_CHARTS"

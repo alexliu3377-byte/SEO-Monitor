@@ -5,6 +5,7 @@ import type { UserRole } from '@/lib/user-context'
 import { DAILY_RADAR_TABS, radarDates, radarScope } from '@/lib/radar-daily'
 import { validRadarDateSelection } from '@/lib/radar-dates'
 import { radarTabDate } from '@/lib/radar-tab-state'
+import { adminRadarScopeIsSafe } from '@/lib/admin-radar-scope'
 
 export const maxDuration = 60
 export async function GET(request: Request) {
@@ -23,16 +24,34 @@ export async function GET(request: Request) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const db = createServiceClient() as any
   try {
+    const { data: profile, error: pe } = await db.from('user_profiles').select('role').eq('id', user.id).single()
+    if (pe || !profile) throw pe ?? new Error('Profile not found')
+    if (!groupId && profile.role === 'admin') {
+      return NextResponse.json({ error: '管理员必须在授权分组内查看雷达资料' }, { status: 403 })
+    }
     let scope = radarScope()
     if (groupId) {
-      const [{ data: profile, error: pe }, { data: group, error: ge }] = await Promise.all([
-        db.from('user_profiles').select('role').eq('id', user.id).single(),
-        db.from('task_groups').select('rank_domains,new_domains').eq('id', groupId).maybeSingle(),
-      ])
-      if (pe || ge) throw pe || ge
+      const { data: group, error: ge } = await db.from('task_groups').select('rank_domains,new_domains').eq('id', groupId).maybeSingle()
+      if (ge) throw ge
       if (!group) return NextResponse.json({ error: 'Group not found' }, { status: 404 })
       if (!await canAccessTaskGroup(db, user.id, profile.role as UserRole, groupId)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
       scope = radarScope(group.rank_domains ?? [], group.new_domains ?? [])
+      if (profile.role === 'admin') {
+        if (tab === 'volumeRising') {
+          return NextResponse.json({ error: '管理员暂不可查看跨站点搜索量上涨资料' }, { status: 403 })
+        }
+        if (!await adminRadarScopeIsSafe(db, user.id, {
+          rankDomains: group.rank_domains,
+          newDomains: group.new_domains,
+        })) {
+          return NextResponse.json({ error: '该分组没有可安全隔离的雷达站点范围' }, { status: 403 })
+        }
+        const needsRank = ['rank', 'streak', 'cross'].includes(tab)
+        const needsNew = ['newWords', 'wordLib', 'cross'].includes(tab)
+        if ((needsRank && scope.rankDomains.length === 0) || (needsNew && scope.newDomains.length === 0)) {
+          return NextResponse.json({ error: '该分组未配置当前雷达栏目所需的站点范围' }, { status: 403 })
+        }
+      }
     }
     const integer = (key: string, fallback: number, max = 1000000) => {
       const raw = params.get(key)

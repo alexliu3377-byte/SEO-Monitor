@@ -106,3 +106,17 @@ test('refresh: 按词名分批往后翻，全部成功才清理旧词；中途�
   await assert.rejects(refreshKeywordRankPages(rpc(undefined, true), { batch: 2 }), /没有往后走/)
   assert.ok(!calls.some(c => c.fn === 'finish_keyword_rank_pages'))
 })
+
+test('rank-page refresh retries statement timeouts at the same position', async () => {
+  const seen: Record<string, unknown>[] = []
+  const output = await refreshKeywordRankPages(async (name, inputs) => {
+    seen.push(inputs)
+    if (name === 'finish_keyword_rank_pages') return { data: 0, error: null }
+    if (seen.length === 1) return { data: null, error: { code: '57014', message: 'statement timeout' } }
+    return { data: { words: 1, with_pages: 1, last_keyword: '词', done: true }, error: null }
+  }, { batch: 500, run: '2026-12-04T00:00:00Z' })
+  assert.equal(seen[0].p_after, seen[1].p_after)
+  assert.equal(seen[0].p_run, seen[1].p_run)
+  assert.equal(seen[1].p_limit, 250)
+  assert.equal(output.words, 1)
+})

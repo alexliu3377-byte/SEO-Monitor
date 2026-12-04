@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   appStoreResultToUpdate,
+  appStoreCountryFromUrl,
   canonicalAppStoreUrl,
   type AppStoreLookupResult,
 } from './app-store'
@@ -37,7 +38,8 @@ export async function importAppStoreResults(
   service: SupabaseClient,
   results: AppStoreLookupResult[],
   country: string,
-  actor: string | null
+  actor: string | null,
+  options: { reviewBeforeTracking?: ReadonlySet<string> } = {},
 ): Promise<ImportStats> {
   const requestedResults = Array.from(new Map(results.map(result => [result.bundleId, result])).values())
   if (requestedResults.length === 0) return { imported: 0, existing: 0, releasesCreated: 0, releasesExisting: 0 }
@@ -65,6 +67,7 @@ export async function importAppStoreResults(
       name: normalizeAppStoreImportName(result.trackName, result.bundleId),
       platform: 'ios',
       package_identifier: result.bundleId.trim().slice(0, 255),
+      ...(options.reviewBeforeTracking?.has(result.bundleId) ? { status: 'paused' } : {}),
       created_by: actor,
     }))).select('id, package_identifier')
     if (error) throw new Error(`批量新增应用失败：${error.message}`)
@@ -72,17 +75,23 @@ export async function importAppStoreResults(
   }
 
   const sourceName = `App Store (${country.toUpperCase()})`
+  const sourceUrl = (result: AppStoreLookupResult) => {
+    const url = canonicalAppStoreUrl(result)
+    return appStoreCountryFromUrl(url, '') === country ? url : 'https://apps.apple.com/' + country + '/app/id' + result.trackId
+  }
   const appIds = uniqueResults.map(result => appIdByBundle.get(result.bundleId)).filter((id): id is string => !!id)
   const sourceIdByApp = new Map<string, string>()
   for (const batch of chunks(appIds)) {
     const { data: existingSources, error } = await service
       .from('app_update_sources')
-      .select('id, app_id')
+      .select('id, app_id, source_url')
       .in('app_id', batch)
       .eq('source_type', 'app_store')
     if (error) throw new Error(`检查已有 App Store 来源失败：${error.message}`)
     for (const source of existingSources ?? []) {
-      if (!sourceIdByApp.has(source.app_id as string)) sourceIdByApp.set(source.app_id as string, source.id as string)
+      if (appStoreCountryFromUrl(source.source_url, '') === country && !sourceIdByApp.has(source.app_id as string)) {
+        sourceIdByApp.set(source.app_id as string, source.id as string)
+      }
     }
   }
   const missingSources = uniqueResults.filter(result => {
@@ -94,7 +103,7 @@ export async function importAppStoreResults(
       app_id: appIdByBundle.get(result.bundleId),
       source_name: sourceName,
       source_type: 'app_store',
-      source_url: canonicalAppStoreUrl(result),
+      source_url: sourceUrl(result),
       created_by: actor,
     }))).select('id, app_id')
     if (error) throw new Error(`批量新增 App Store 来源失败：${error.message}`)
@@ -115,7 +124,7 @@ export async function importAppStoreResults(
       release_date: extracted.releaseDate,
       package_size: extracted.packageSize,
       download_url: extracted.downloadUrl,
-      source_url: canonicalAppStoreUrl(result),
+      source_url: sourceUrl(result),
       extraction_confidence: extracted.confidence,
       last_collected_at: new Date().toISOString(),
     }]

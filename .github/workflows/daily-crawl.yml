@@ -157,6 +157,16 @@ jobs:
           DATA_DATE="${DATE_INPUT:-$(TZ=Asia/Kuala_Lumpur date +%F)}"
           if [[ ! "$DATA_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then echo "Invalid data date" >&2; exit 1; fi
           echo "date=$DATA_DATE" >> "$GITHUB_OUTPUT"
+          {
+            printf '### 采集时间（马来西亚）\n\n'
+            if [[ "$EVENT_SCHEDULE" =~ ^([0-9]{1,2})[[:space:]]+([0-9]{1,2})[[:space:]] ]]; then
+              schedule_minute="${BASH_REMATCH[1]}"
+              schedule_hour="${BASH_REMATCH[2]}"
+              printf -- '- 计划时刻：%02d:%02d MYT\n' "$(((10#$schedule_hour + 8) % 24))" "$((10#$schedule_minute))"
+            fi
+            printf -- '- 实际开始：%s\n' "$(TZ=Asia/Kuala_Lumpur date '+%Y-%m-%d %H:%M:%S %z')"
+            printf -- '- 资料日期：%s\n' "$DATA_DATE"
+          } >> "$GITHUB_STEP_SUMMARY"
           # Mark this full step as running. A previous same-day completion
           # cannot authorize caches while a newer full batch is in progress.
           if [ -z "$SITE" ] && [ "$STEP" != "tracking" ]; then

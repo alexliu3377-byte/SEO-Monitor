@@ -13,10 +13,6 @@ on:
         type: choice
         options: [both, google_play, taptap]
         default: both
-      country:
-        description: 'Google Play 地区（如 us、my、sg）'
-        required: true
-        default: us
       limit:
         description: '每个榜单最多发现数量（1-50）'
         required: true
@@ -42,6 +38,5 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           MARKETPLACE: ${{ github.event.inputs.marketplace || 'both' }}
-          COUNTRY: ${{ github.event.inputs.country || 'us' }}
           LIMIT: ${{ github.event.inputs.limit || '20' }}
-        run: npm run marketplace:discover -- --marketplace="$MARKETPLACE" --country="$COUNTRY" --limit="$LIMIT"
+        run: npm run marketplace:discover -- --marketplace="$MARKETPLACE" --limit="$LIMIT"

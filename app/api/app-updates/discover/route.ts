@@ -35,9 +35,7 @@ export async function POST(request: Request) {
   if (!isDiscoveryTarget(target)) {
     return NextResponse.json({ error: '请选择有效的应用商店' }, { status: 400 })
   }
-  const country = typeof body?.country === 'string' && /^[a-z]{2}$/i.test(body.country)
-    ? body.country.toLowerCase()
-    : target === 'app_store' ? 'cn' : 'us'
+  const country = target === 'app_store' ? 'cn' : 'my'
   const entries = inputLines(body?.entries)
 
   try {
@@ -67,10 +65,10 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: '没有识别到有效的 Google Play 链接或应用包名' }, { status: 400 })
       }
       const results = packages.length > 0
-        ? await Promise.all(packages.map(packageId => fetchGooglePlayApp(packageId, country, 'en')))
+        ? await Promise.all(packages.map(packageId => fetchGooglePlayApp(packageId, country, 'zh-CN')))
         : (await Promise.all([
-            fetchGooglePlayChart('APPLICATION', 20, country, 'en'),
-            fetchGooglePlayChart('GAME', 20, country, 'en'),
+            fetchGooglePlayChart('APPLICATION', 20, country, 'zh-CN'),
+            fetchGooglePlayChart('GAME', 20, country, 'zh-CN'),
           ])).flat()
       for (const result of results) {
         const update = googlePlayAppToUpdate(result)
@@ -78,7 +76,7 @@ export async function POST(request: Request) {
         items.push({
           name: result.title, platform: 'android', packageIdentifier: result.appId,
           sourceName: `Google Play (${country.toUpperCase()})`, sourceType: 'google_play',
-          sourceUrl: canonicalGooglePlayUrl(result.appId, country), releases: [update],
+          sourceUrl: canonicalGooglePlayUrl(result.appId, country, 'zh-CN'), releases: [update],
         })
       }
     } else {
