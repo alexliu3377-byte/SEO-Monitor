@@ -23,7 +23,7 @@ export const CRAWL_RULES: RuleSection[] = [
       { label: '真实完成', text: '每日任务和立即重试全部分片结束后，由独立 finalize job 检查本次 workflow 的分片完成记录，再统一运行一次关键词信号汇总；汇总 RPC 返回 error 即失败，不发布完成标记。empty/fail/suspect 在重试后仍存在时会输出明确告警及 complete=false；processing_complete 只表示全部分片已结束，不代表全部站点采集成功。' },
       { label: '缓存依赖', text: '每个完整来源步骤结束后检查当天 keywords、weight、rank、rank-title、index-pages 是否都已完成；资料未齐时正常跳过，最后实际完成的任一步骤会启动独立的 derived-crawl-data 后处理链。数据库按日期/资料版本原子领取，禁止并发重复刷新；部分站点为空或失败仍会列出名单和complete=false。不会挂runner等待一小时，也不依赖index cron一定最后结束。' },
       { label: '排名保护', text: 'rank/rank-title 先抓取并校验资料，之后通过 replace_crawl_rank_rows 在数据库事务内替换非空的平台/涨跌组合。同站同日同表用事务锁串行写入，插入失败自动回滚删除；外站失败或空结果保留原有资料。公开手动 cron 入口使用同样的原子写入。' },
-      { label: '定时限制', text: 'cron 表示计划触发时刻，GitHub 可能延迟投递任务或等待 runner，并非固定一小时。此修复保证完整性检查与失败可见，不能保证任务在上午9点前结束；需要严格准点时应另外配置可靠的电脑或外部调度。' },
+      { label: '定时限制', text: 'SEO 五步继续由 GitHub 定时触发，计划时间为马来西亚 00:05、00:30、01:30、02:30、03:30。早于本步骤时刻、跨日积压或 09:00 后才获得运行机会的自动任务跳过。超过原定 30 分钟仍未领取，Windows 可为当天该步骤补发一次。两种触发共享日期和步骤的原子领取记录，重复任务不抓取也不重置完成状态。08:30 汇总已入库、缺项、执行中和失败；09:00 后已领取的批次继续执行及重试。云端执行仍可能受并发排队影响。' },
       { label: '月度读取', text: '页面只读取已有月度概览与明细快照；缺失时显示资料准备中，过期快照保留实际更新时间。重计算与归档继续由现有 GitHub Runner 执行，不在用户读请求中触发。' },
       { label: '月度鉴权', text: '月度趋势服务入口允许请求到达 handler，仍由 handler 校验 CRON_SECRET 或用户登录；刷新缓存只允许通过有效 CRON_SECRET 的服务请求。' },
     ],

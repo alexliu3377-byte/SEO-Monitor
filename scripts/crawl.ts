@@ -1156,7 +1156,8 @@ async function main() {
   const totalStart = Date.now()
   const dataDate = dateOverride ?? getMalaysiaDate()
   if (args.includes('--finalize')) {
-    await finalizeCrawlStep(supabase, { step, date: dataDate, totalGroups, site: siteFilter, retryOnly: args.includes('--retry-only') })
+    const summary = await finalizeCrawlStep(supabase, { step, date: dataDate, totalGroups, site: siteFilter, retryOnly: args.includes('--retry-only') })
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'seo_batch_complete=' + summary.complete + '\n')
     return
   }
   if (args.includes('--check-dependencies')) {

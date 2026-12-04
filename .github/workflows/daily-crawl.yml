@@ -1,4 +1,8 @@
 name: Daily SEO Crawl
+run-name: >-
+  ${{ inputs.fallback && format('SEO Windows / {0} / {1}', inputs.step, inputs.date)
+      || (github.event_name == 'schedule' && !inputs.step && format('SEO scheduled / {0}', fromJSON('{"5 16 * * *":"keywords","30 16 * * *":"weight","30 17 * * *":"rank","30 18 * * *":"rank-title","30 19 * * *":"index-pages"}')[github.event.schedule]))
+      || 'Daily SEO Crawl' }}
 
 on:
   workflow_call:
@@ -40,6 +44,10 @@ on:
         description: '补抓日期 YYYY-MM-DD（留空=今天，仅 rank/rank-title 步骤支持）'
         required: false
         default: ''
+      fallback:
+        description: 'Windows 夜间补触发（按当天步骤处理，受 09:00 截止限制）'
+        type: boolean
+        default: false
   schedule:
     - cron: '5 16 * * *'  # 00:05 MYT — keywords; schedule delivery can be delayed
     - cron: '30 16 * * *'  # 00:30 MYT — weight
@@ -55,61 +63,54 @@ env:
 jobs:
   setup:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
     outputs:
+      proceed: ${{ steps.plan.outputs.eligible == 'true' && (steps.plan.outputs.automatic != 'true' || steps.reserve.outputs.claimed == 'true') }}
       matrix: ${{ steps.gen.outputs.matrix }}
       total: ${{ steps.gen.outputs.total }}
       step: ${{ steps.gen.outputs.step }}
       site: ${{ steps.gen.outputs.site }}
       date: ${{ steps.gen.outputs.date }}
     steps:
-      - name: Compute job matrix
-        id: gen
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Check Malaysia scheduling window
+        id: plan
+        run: node scripts/seo-crawl-workflow.mjs plan
         env:
           SITE_INPUT: ${{ inputs.site || github.event.inputs.site }}
           STEP_INPUT: ${{ inputs.step || github.event.inputs.step }}
           EVENT_SCHEDULE: ${{ github.event.schedule }}
           DATE_INPUT: ${{ inputs.date || github.event.inputs.date }}
+          SEO_FALLBACK: ${{ inputs.fallback || false }}
+          SEO_GITHUB_TOKEN: ${{ github.token }}
+      - name: Compute job matrix
+        id: gen
+        if: steps.plan.outputs.eligible == 'true'
+        env:
+          SITE_INPUT: ${{ inputs.site || github.event.inputs.site }}
+          STEP: ${{ steps.plan.outputs.step }}
+          DATA_DATE: ${{ steps.plan.outputs.date }}
+          AUTOMATIC: ${{ steps.plan.outputs.automatic }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           SITE="$SITE_INPUT"
-          echo "site=${SITE}" >> $GITHUB_OUTPUT
+          echo "site=$SITE" >> "$GITHUB_OUTPUT"
+          echo "step=$STEP" >> "$GITHUB_OUTPUT"
           if [ -n "$SITE" ]; then
-            STEP="${STEP_INPUT:-all}"
-            case "$STEP" in
-              all|keywords|weight|rank|rank-title|index-pages|tracking) ;;
-              *) echo "Invalid crawl step: $STEP" >&2; exit 1 ;;
-            esac
             # 单站运行：1 个 job 即可
-            echo 'matrix={"group":[0]}' >> $GITHUB_OUTPUT
-            echo 'total=1' >> $GITHUB_OUTPUT
-            echo "step=${STEP}" >> $GITHUB_OUTPUT
+            echo 'matrix={"group":[0]}' >> "$GITHUB_OUTPUT"
+            echo 'total=1' >> "$GITHUB_OUTPUT"
             echo "Single-site run ($SITE) → 1 group"
           else
-            # 根据 step 决定每组站点上限
-            # A reusable workflow keeps the caller's event name (for example
-            # "schedule"), so github.event_name cannot reliably tell us that
-            # inputs.step came from workflow_call. Prefer any explicit input.
-            if [ -n "$STEP_INPUT" ]; then
-              STEP="$STEP_INPUT"
-            elif [ "$EVENT_SCHEDULE" = "5 16 * * *" ]; then
-              STEP="keywords"
-            elif [ "$EVENT_SCHEDULE" = "30 16 * * *" ]; then
-              STEP="weight"
-            elif [ "$EVENT_SCHEDULE" = "30 17 * * *" ]; then
-              STEP="rank"
-            elif [ "$EVENT_SCHEDULE" = "30 18 * * *" ]; then
-              STEP="rank-title"
-            elif [ "$EVENT_SCHEDULE" = "30 19 * * *" ]; then
-              STEP="index-pages"
-            else
-              STEP="all"
-            fi
-            case "$STEP" in
-              all|keywords|weight|rank|rank-title|index-pages|tracking) ;;
-              *) echo "Invalid crawl step: $STEP" >&2; exit 1 ;;
-            esac
-            echo "step=${STEP}" >> $GITHUB_OUTPUT
             # 2026-08-28：keywords/rank/weight/默认(all) 这几个步骤共用同一批81个
             # 站点（is_enabled/has_rank_data/has_index_pages 任一开着），SPG从
             # 4-5调到6——账号是GitHub Free，同时最多只能跑20个job，SPG=4时
@@ -154,22 +155,11 @@ jobs:
             echo "Step=${STEP} SPG=${SPG} Sites=${COUNT} → Groups=${TOTAL}"
           fi
 
-          DATA_DATE="${DATE_INPUT:-$(TZ=Asia/Kuala_Lumpur date +%F)}"
-          if [[ ! "$DATA_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then echo "Invalid data date" >&2; exit 1; fi
           echo "date=$DATA_DATE" >> "$GITHUB_OUTPUT"
-          {
-            printf '### 采集时间（马来西亚）\n\n'
-            if [[ "$EVENT_SCHEDULE" =~ ^([0-9]{1,2})[[:space:]]+([0-9]{1,2})[[:space:]] ]]; then
-              schedule_minute="${BASH_REMATCH[1]}"
-              schedule_hour="${BASH_REMATCH[2]}"
-              printf -- '- 计划时刻：%02d:%02d MYT\n' "$(((10#$schedule_hour + 8) % 24))" "$((10#$schedule_minute))"
-            fi
-            printf -- '- 实际开始：%s\n' "$(TZ=Asia/Kuala_Lumpur date '+%Y-%m-%d %H:%M:%S %z')"
-            printf -- '- 资料日期：%s\n' "$DATA_DATE"
-          } >> "$GITHUB_STEP_SUMMARY"
-          # Mark this full step as running. A previous same-day completion
-          # cannot authorize caches while a newer full batch is in progress.
-          if [ -z "$SITE" ] && [ "$STEP" != "tracking" ]; then
+          printf -- '- 资料日期：%s\n' "$DATA_DATE" >> "$GITHUB_STEP_SUMMARY"
+          # Manual full batches keep their existing completion-marker behavior.
+          # Scheduled and Windows batches reserve the same unique row separately.
+          if [ "$AUTOMATIC" != "true" ] && [ -z "$SITE" ] && [ "$STEP" != "tracking" ]; then
             BODY=$(python3 -c "import json; names=['keywords','weight','rank'] if '$STEP' == 'all' else ['$STEP']; print(json.dumps([{'data_date':'$DATA_DATE','step':s,'run_id':'${{ github.run_id }}','processing_complete':False,'complete':False,'unresolved':[],'completed_at':None} for s in names]))")
             curl --fail-with-body --show-error --silent --max-time 60 \
               -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
@@ -177,12 +167,25 @@ jobs:
               -H "Content-Type: application/json" -H "Prefer: resolution=merge-duplicates" \
               -d "$BODY" "$NEXT_PUBLIC_SUPABASE_URL/rest/v1/crawl_step_completion?on_conflict=data_date,step"
           fi
+      - name: Reserve nightly SEO step
+        id: reserve
+        if: steps.plan.outputs.automatic == 'true' && steps.plan.outputs.eligible == 'true'
+        run: node scripts/seo-crawl-workflow.mjs reserve
+        env:
+          STEP_INPUT: ${{ steps.plan.outputs.step }}
+          DATA_DATE: ${{ steps.plan.outputs.date }}
+          SEO_FALLBACK: ${{ inputs.fallback || false }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      - name: SEO batch admitted
+        if: steps.reserve.outputs.claimed == 'true'
+        run: echo 'This run owns the date and SEO step.'
 
   # Retry immediately after the main matrix finishes. This avoids waiting for
   # a second scheduled workflow, which GitHub can delay by several hours.
   retry_setup:
     needs: [setup, crawl]
-    if: ${{ always() && needs.setup.result == 'success' && needs.crawl.result != 'cancelled' && needs.setup.outputs.step != 'all' && needs.setup.outputs.step != 'tracking' }}
+    if: ${{ always() && needs.setup.result == 'success' && needs.setup.outputs.proceed == 'true' && needs.crawl.result != 'cancelled' && needs.setup.outputs.step != 'all' && needs.setup.outputs.step != 'tracking' }}
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.gen.outputs.matrix }}
@@ -288,7 +291,7 @@ jobs:
   # must finish before one checked rollup and completion marker are published.
   finalize:
     needs: [setup, crawl, retry]
-    if: ${{ always() && needs.setup.result == 'success' && needs.crawl.result != 'cancelled' && needs.retry.result != 'cancelled' }}
+    if: ${{ always() && needs.setup.result == 'success' && needs.setup.outputs.proceed == 'true' && needs.crawl.result != 'cancelled' && needs.retry.result != 'cancelled' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -299,6 +302,7 @@ jobs:
           cache: 'npm'
       - run: npm ci
       - name: Finalize all shards and retries
+        id: publish
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -318,6 +322,13 @@ jobs:
           else
             npx tsx scripts/crawl.ts --finalize --step="$STEP" --date="$DATA_DATE" --total-groups="$TOTAL" ${SITE:+--site=$SITE}
           fi
+
+      - name: SEO data complete
+        if: steps.publish.outputs.seo_batch_complete == 'true'
+        run: echo 'Verified all source shards and their completion marker.'
+      - name: SEO data partial
+        if: steps.publish.outputs.seo_batch_complete == 'false'
+        run: echo 'The batch finalized with unresolved sites.'
 
   # First usable morning pass; the complete post-index pass rebuilds again.
   early_radar_refresh:
@@ -380,6 +391,7 @@ jobs:
     secrets: inherit
   crawl:
     needs: setup
+    if: needs.setup.outputs.proceed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
@@ -397,45 +409,15 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Determine step
-        id: vars
-        env:
-          STEP_INPUT: ${{ inputs.step || github.event.inputs.step }}
-          EVENT_SCHEDULE: ${{ github.event.schedule }}
-        run: |
-          # workflow_call inherits the caller's event name. The explicit input
-          # is therefore the source of truth whenever it is present.
-          if [ -n "$STEP_INPUT" ]; then
-            STEP="$STEP_INPUT"
-          elif [ "$EVENT_SCHEDULE" = "5 16 * * *" ]; then
-            STEP="keywords"
-          elif [ "$EVENT_SCHEDULE" = "30 16 * * *" ]; then
-            STEP="weight"
-          elif [ "$EVENT_SCHEDULE" = "30 17 * * *" ]; then
-            STEP="rank"
-          elif [ "$EVENT_SCHEDULE" = "30 18 * * *" ]; then
-            STEP="rank-title"
-          elif [ "$EVENT_SCHEDULE" = "30 19 * * *" ]; then
-            STEP="index-pages"
-          else
-            STEP="all"
-          fi
-          case "$STEP" in
-            all|keywords|weight|rank|rank-title|index-pages|tracking) ;;
-            *) echo "Invalid crawl step: $STEP" >&2; exit 1 ;;
-          esac
-          echo "step=$STEP" >> $GITHUB_OUTPUT
-          echo "Running step: $STEP (group ${{ matrix.group }}/${{ needs.setup.outputs.total }})"
-
       - name: Cache Playwright browsers
-        if: steps.vars.outputs.step == 'rank' || steps.vars.outputs.step == 'rank-title'
+        if: needs.setup.outputs.step == 'rank' || needs.setup.outputs.step == 'rank-title'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
 
       - name: Install Playwright Chromium
-        if: steps.vars.outputs.step == 'rank' || steps.vars.outputs.step == 'rank-title'
+        if: needs.setup.outputs.step == 'rank' || needs.setup.outputs.step == 'rank-title'
         run: npx playwright install --with-deps chromium
 
       - name: Run crawl
@@ -453,8 +435,8 @@ jobs:
           if [ -n "$DATE_INPUT" ]; then
             DATE_ARG="--date=$DATE_INPUT"
           fi
-          if [ "${{ steps.vars.outputs.step }}" = "rank-title" ]; then
+          if [ "${{ needs.setup.outputs.step }}" = "rank-title" ]; then
             npx tsx scripts/crawl-rank.ts --group=${{ matrix.group }} --total-groups=${{ needs.setup.outputs.total }} $SITE_ARG $DATE_ARG
           else
-            npx tsx scripts/crawl.ts --step=${{ steps.vars.outputs.step }} --group=${{ matrix.group }} --total-groups=${{ needs.setup.outputs.total }} $SITE_ARG $DATE_ARG
+            npx tsx scripts/crawl.ts --step=${{ needs.setup.outputs.step }} --group=${{ matrix.group }} --total-groups=${{ needs.setup.outputs.total }} $SITE_ARG $DATE_ARG
           fi
