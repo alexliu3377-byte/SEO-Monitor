@@ -21,6 +21,8 @@ export type AgentFeedSettings = {
   rankLinks: boolean // 链接用排名词的页面
   articleLinks: boolean // 链接用竞品日收的文章页
   blockedSites: string[] // 这些站点的链接不给（填域名，子域名也算）
+  // 竞品日收（昨日新增）的文章页里不要的站点（负责人 2026-12-07：怕某个站被 K，不用它的资料）；只管文章页，排名页不受影响。
+  articleBlockedSites: string[]
   limit: number // 一次最多给几个词（1～1000）
 }
 
@@ -32,6 +34,7 @@ export const AGENT_FEED_DEFAULTS: AgentFeedSettings = {
   rankLinks: true,
   articleLinks: true,
   blockedSites: [],
+  articleBlockedSites: [],
   limit: 1000,
 }
 
@@ -55,7 +58,8 @@ export function cleanAgentFeedSettings(input: unknown): AgentFeedSettings {
   const d = AGENT_FEED_DEFAULTS
   const words = AGENT_FEED_WORDS.includes(o.words as AgentFeedWords) ? o.words as AgentFeedWords : d.words
   const categories = Array.isArray(o.categories) ? AGENT_FEED_CATEGORIES.filter(c => (o.categories as unknown[]).includes(c)) : d.categories
-  const sites = Array.isArray(o.blockedSites) ? o.blockedSites : typeof o.blockedSites === 'string' ? o.blockedSites.split(/[\s,，、]+/) : []
+  const siteList = (v: unknown): unknown[] => Array.isArray(v) ? v : typeof v === 'string' ? v.split(/[\s,，、]+/) : []
+  const hosts = (v: unknown) => [...new Set(siteList(v).map(s => siteHost(String(s))).filter((s): s is string => Boolean(s)))].slice(0, 500)
   const rankLinks = typeof o.rankLinks === 'boolean' ? o.rankLinks : d.rankLinks
   const articleLinks = typeof o.articleLinks === 'boolean' ? o.articleLinks : d.articleLinks
   return {
@@ -66,7 +70,8 @@ export function cleanAgentFeedSettings(input: unknown): AgentFeedSettings {
     // 两种链接都关就等于一个词都给不出去，当成都开。
     rankLinks: rankLinks || !articleLinks,
     articleLinks: articleLinks || !rankLinks,
-    blockedSites: [...new Set(sites.map(s => siteHost(String(s))).filter((s): s is string => Boolean(s)))].slice(0, 500),
+    blockedSites: hosts(o.blockedSites),
+    articleBlockedSites: hosts(o.articleBlockedSites),
     limit: intIn(o.limit, 1, 1000) ?? d.limit,
   }
 }

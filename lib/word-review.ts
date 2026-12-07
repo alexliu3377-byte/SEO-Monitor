@@ -11,12 +11,13 @@ export type WordLink = { url: string; title: string; site: string }
 export type ReviewedWord = { word: string; category: '游戏' | '应用'; subcategory: string | null; volume: number | null; links: WordLink[] }
 
 // blocked：系统首页设置里「不要的站点」，这些站点（含子域名）的链接不给（负责人 2026-12-03：黑名单在内容发布系统这边去）。
-export function mergeWordLinks(rankPages: unknown, articleUrls: string[], max = 5, blocked: string[] = []): WordLink[] {
+// articleBlocked：「竞品日收（昨日新增）不要的站点」，只去掉文章页里这些站点的链接，排名页照给（负责人 2026-12-07）。
+export function mergeWordLinks(rankPages: unknown, articleUrls: string[], max = 5, blocked: string[] = [], articleBlocked: string[] = []): WordLink[] {
   const out: WordLink[] = []
   const seen = new Set<string>()
-  const push = (url: string, title: string, site: string) => {
+  const push = (url: string, title: string, site: string, extra: string[] = []) => {
     const page = pageKey(url)
-    if (!page || seen.has(page.key) || /^wap\./i.test(new URL(page.href).hostname) || isBlockedHost(new URL(page.href).hostname, blocked) || out.length >= max) return
+    if (!page || seen.has(page.key) || /^wap\./i.test(new URL(page.href).hostname) || isBlockedHost(new URL(page.href).hostname, blocked) || isBlockedHost(new URL(page.href).hostname, extra) || out.length >= max) return
     seen.add(page.key)
     out.push({ url: page.href, title, site: site || page.host })
   }
@@ -24,7 +25,7 @@ export function mergeWordLinks(rankPages: unknown, articleUrls: string[], max = 
   // 有标题的先给，没标题的排在后面（排名页一般都有标题）。
   for (const p of ranked.filter(p => p.title)) push(p.url, p.title, p.site)
   for (const p of ranked.filter(p => !p.title)) push(p.url, '', p.site)
-  for (const url of articleUrls) push(url, '', '')
+  for (const url of articleUrls) push(url, '', '', articleBlocked)
   return out
 }
 
@@ -139,7 +140,7 @@ export function createReviewedWordsHandler(deps: { getService: () => ReviewedWor
         for (const row of batch) {
           const category = row.content_category === '游戏' || row.content_category === '应用' ? row.content_category : null
           if (!category && !asked.length) continue
-          const links = mergeWordLinks(rankPages.get(row.keyword), articles.get(row.keyword) ?? [], 5, settings.blockedSites)
+          const links = mergeWordLinks(rankPages.get(row.keyword), articles.get(row.keyword) ?? [], 5, settings.blockedSites, settings.articleBlockedSites)
           if (!links.length || (!asked.length && links.length < settings.minLinks)) continue
           words.push({ word: row.keyword, category: (category ?? '') as ReviewedWord['category'], subcategory: row.content_subcategory, volume: row.volume, links })
           if (!asked.length && words.length >= limit) break

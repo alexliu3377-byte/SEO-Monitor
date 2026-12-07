@@ -13,6 +13,7 @@ const input = 'h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-
 export default function AgentFeedSettingsPanel() {
   const [s, setS] = useState<AgentFeedSettings | null>(null)
   const [sites, setSites] = useState('')
+  const [articleSites, setArticleSites] = useState('')
   const [maxVolume, setMaxVolume] = useState('')
   const [updatedAt, setUpdatedAt] = useState<string | null>(null)
   const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null)
@@ -21,6 +22,7 @@ export default function AgentFeedSettingsPanel() {
   const apply = (next: AgentFeedSettings, at: string | null) => {
     setS(next)
     setSites(next.blockedSites.join('\n'))
+    setArticleSites(next.articleBlockedSites.join('\n'))
     setMaxVolume(next.maxVolume == null ? '' : String(next.maxVolume))
     setUpdatedAt(at)
   }
@@ -47,7 +49,7 @@ export default function AgentFeedSettingsPanel() {
     try {
       const r = await fetch('/api/agent-feed-settings', {
         method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...s, maxVolume: maxVolume.trim() === '' ? null : maxVolume, blockedSites: sites }),
+        body: JSON.stringify({ ...s, maxVolume: maxVolume.trim() === '' ? null : maxVolume, blockedSites: sites, articleBlockedSites: articleSites }),
       })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error || '保存失败')
@@ -112,6 +114,12 @@ export default function AgentFeedSettingsPanel() {
           <span className="font-medium text-slate-700">不要的站点</span>
           <textarea className="mt-1.5 h-24 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-emerald-400" placeholder={'一行一个域名，例如\n333ttt.com'} value={sites} onChange={e => setSites(e.target.value)} />
           <span className="mt-1 block text-xs text-slate-500">这些站点（含子域名）的链接不给；去掉后链接不够的词也不给。</span>
+        </label>
+        {/* 负责人 2026-12-07：怕某个站被 K，竞品日收（昨日新增）里不用它的文章页做资料；排名页不受影响。 */}
+        <label className="block text-sm">
+          <span className="font-medium text-slate-700">竞品日收（昨日新增）不要的站点</span>
+          <textarea className="mt-1.5 h-24 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-emerald-400" placeholder={'一行一个域名，例如\nabc.com'} value={articleSites} onChange={e => setArticleSites(e.target.value)} />
+          <span className="mt-1 block text-xs text-slate-500">只去掉竞品日收文章页里这些站点（含子域名）的链接，排名词的页面照给。</span>
         </label>
       </div>
 

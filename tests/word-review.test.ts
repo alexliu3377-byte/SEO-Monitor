@@ -52,6 +52,15 @@ test('[R1] 链接先给排名页（有标题的在前），再给竞品日收的
   ])
 })
 
+test('[R1b] 竞品日收（昨日新增）不要的站点：只去掉文章页里的，排名页照给（负责人 2026-12-07）', () => {
+  const links = mergeWordLinks([{ url: 'https://k.com/rank', title: '排名页', site: 'k.com' }],
+    ['https://m.k.com/a', 'https://ok.com/b'], 5, [], ['k.com'])
+  assert.deepEqual(links.map(l => l.url), ['https://k.com/rank', 'https://ok.com/b'])
+  const s = cleanAgentFeedSettings({ articleBlockedSites: 'www.K.com\nhttps://x.cn/1\n不是域名' })
+  assert.deepEqual(s.articleBlockedSites, ['k.com', 'x.cn'])
+  assert.deepEqual(cleanAgentFeedSettings(null).articleBlockedSites, [])
+})
+
 test('[R2] 只给审核为能做的游戏 / 应用词，带两种链接；没有链接的不给；要密钥', async () => {
   const { service } = database({
     keyword_volume: [
