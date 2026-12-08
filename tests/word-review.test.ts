@@ -22,6 +22,7 @@ function database(tables: Record<string, Record<string, unknown>[]>) {
             if (kind === 'lte') return row[column] != null && (row[column] as number) <= (value as number)
             return true
           }))
+          let range: [number, number] | undefined
           const query = {
             eq(column: string, value: unknown) { call.filters.push([`eq:${column}`, value]); return query },
             in(column: string, values: unknown[]) { call.filters.push([`in:${column}`, values]); return query },
@@ -29,8 +30,9 @@ function database(tables: Record<string, Record<string, unknown>[]>) {
             not(column: string) { call.filters.push([`not:${column}`, null]); return query },
             order() { return query },
             limit() { return query },
+            range(from: number, to: number) { range = [from, to]; return query },
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            then(resolve?: any, reject?: any) { return Promise.resolve({ data: rows(), error: null }).then(resolve, reject) },
+            then(resolve?: any, reject?: any) { return Promise.resolve({ data: range ? rows().slice(range[0], range[1] + 1) : rows(), error: null }).then(resolve, reject) },
           }
           return query
         },
@@ -141,4 +143,21 @@ test('[R5] 设置整理：坏的值用默认；站点写法放宽、去重；两
   assert.equal(s.rankLinks, true); assert.equal(s.articleLinks, true)
   assert.deepEqual(s.blockedSites, ['a.com', 'm.b.com'])
   assert.equal(cleanAgentFeedSettings({ maxVolume: '' }).maxVolume, null)
+})
+
+test('each enabled category retains its own quota after link filtering', async () => {
+  const ranked = ['游戏', '应用'].flatMap(category => Array.from({ length: 7 }, (_, i) => ({
+    keyword: category + i, content_category: category, volume: 100,
+    pages: i < 2 ? [] : [{ url: 'https://example.test/' + i }],
+  })))
+  const { service } = database({
+    app_settings: [{ key: 'agent_word_feed', value: JSON.stringify({ words: 'both', limit: 3 }) }],
+    keyword_rank_pages: ranked,
+  })
+  const handler = createReviewedWordsHandler({ getService: () => service, getKeys: () => [KEY] })
+  const response = await get(handler, '/api/agent/reviewed-words')
+  assert.equal(response.status, 200)
+  const { words, total } = await response.json()
+  assert.equal(total, 6)
+  assert.deepEqual(words.map((row: { word: string }) => row.word), ['游戏2', '应用2', '游戏3', '应用3', '游戏4', '应用4'])
 })

@@ -99,7 +99,7 @@ export default function AgentFeedSettingsPanel() {
             <input className={`${input} mt-1.5`} type="number" min={1} max={5} value={s.minLinks} onChange={e => set({ minLinks: Number(e.target.value) || 1 })} />
           </label>
           <label className="block text-sm">
-            <span className="font-medium text-slate-700">一次最多几个词</span>
+            <span className="font-medium text-slate-700">每类一次最多几个词</span>
             <input className={`${input} mt-1.5`} type="number" min={1} max={1000} value={s.limit} onChange={e => set({ limit: Number(e.target.value) || 1000 })} />
           </label>
         </div>

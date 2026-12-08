@@ -37,6 +37,7 @@ type Query = PromiseLike<Result> & {
   not(column: string, operator: string, value: unknown): Query
   order(column: string, options: { ascending: boolean; nullsFirst?: boolean }): Query
   limit(count: number): Query
+  range(from: number, to: number): Query
 }
 export type ReviewedWordsService = { from(table: string): { select(columns: string): Query } }
 
@@ -51,6 +52,20 @@ function chunks<T>(list: T[], size: number): T[][] {
   const out: T[][] = []
   for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size))
   return out
+}
+
+async function readCandidates(query: Query, count: number) {
+  const rows: VolumeRow[] = []
+  const pageSize = 1000
+  for (let from = 0; from < count; from += pageSize) {
+    const size = Math.min(pageSize, count - from)
+    const result = await query.range(from, from + size - 1)
+    if (result.error) throw new Error('word_candidates')
+    const page = (result.data ?? []) as VolumeRow[]
+    rows.push(...page)
+    if (page.length < size) break
+  }
+  return rows
 }
 
 type VolumeRow = { keyword: string; content_category: string | null; content_subcategory: string | null; volume: number | null }
@@ -85,43 +100,59 @@ export function createReviewedWordsHandler(deps: { getService: () => ReviewedWor
         const known = new Map(parts.flatMap(p => (p.data ?? []) as VolumeRow[]).map(r => [r.keyword, r]))
         rows = words.map(word => known.get(word) ?? { keyword: word, content_category: null, content_subcategory: null, volume: null })
       } else {
-        rows = []
-        const seen = new Set<string>()
-        const take = (list: VolumeRow[]) => { for (const r of list) if (!seen.has(r.keyword)) { seen.add(r.keyword); rows.push(r) } }
-        // 多取一些：链接不够、站点去掉后会有词给不出去。
-        const want = Math.min(5000, limit * 3)
-        if (settings.words !== 'ranked') {
-          let q = service.from('keyword_volume')
-            .select('keyword, content_category, content_subcategory, volume')
-            .eq('review_status', 'ok')
-            .in('content_category', settings.categories)
-          if (settings.maxVolume != null) q = q.lte('volume', settings.maxVolume)
-          const r = await q.order('review_at', { ascending: false, nullsFirst: false }).limit(want)
-          if (r.error) throw new Error('keyword_volume')
-          take((r.data ?? []) as VolumeRow[])
-        }
-        if (settings.words !== 'reviewed') {
-          // 排名词：keyword_rank_pages 里已确认分类的游戏 / 应用词，搜索量高的先；审核为「有问题」的不给。
-          let q = service.from('keyword_rank_pages')
-            .select('keyword, content_category, content_subcategory, volume')
-            .in('content_category', settings.categories)
-          if (settings.maxVolume != null) q = q.lte('volume', settings.maxVolume)
-          const r = await q.order('volume', { ascending: false, nullsFirst: false }).limit(want)
-          if (r.error) throw new Error('keyword_rank_pages')
-          const ranked = (r.data ?? []) as VolumeRow[]
-          const issue = new Set<string>()
-          for (const batch of chunks(ranked.map(x => x.keyword), BATCH)) {
-            const v = await service.from('keyword_volume').select('keyword').in('keyword', batch).eq('review_status', 'issue')
-            if (v.error) throw new Error('keyword_volume')
-            for (const row of (v.data ?? []) as { keyword: string }[]) issue.add(row.keyword)
+        const want = limit * 3
+        const candidates = await Promise.all(settings.categories.map(async category => {
+          const categoryRows: VolumeRow[] = []
+          const seen = new Set<string>()
+          const take = (list: VolumeRow[]) => {
+            for (const row of list) {
+              if (seen.has(row.keyword)) continue
+              seen.add(row.keyword)
+              categoryRows.push(row)
+            }
           }
-          take(ranked.filter(x => !issue.has(x.keyword)))
-        }
+          if (settings.words !== 'ranked') {
+            let q = service.from('keyword_volume')
+              .select('keyword, content_category, content_subcategory, volume')
+              .eq('review_status', 'ok')
+              .eq('content_category', category)
+            if (settings.maxVolume != null) q = q.lte('volume', settings.maxVolume)
+            take(await readCandidates(q.order('review_at', { ascending: false, nullsFirst: false }).order('keyword', { ascending: true }), want))
+          }
+          if (settings.words !== 'reviewed') {
+            // 排名词：keyword_rank_pages 里已确认分类的游戏 / 应用词，搜索量高的先；审核为「有问题」的不给。
+            let q = service.from('keyword_rank_pages')
+              .select('keyword, content_category, content_subcategory, volume')
+              .eq('content_category', category)
+            if (settings.maxVolume != null) q = q.lte('volume', settings.maxVolume)
+            const ranked = await readCandidates(q.order('volume', { ascending: false, nullsFirst: false }).order('keyword', { ascending: true }), want)
+            const issue = new Set<string>()
+            for (const group of chunks(chunks(ranked.map(row => row.keyword), BATCH), 8)) {
+              const results = await Promise.all(group.map(batch => service.from('keyword_volume')
+                .select('keyword').in('keyword', batch).eq('review_status', 'issue')))
+              for (const result of results) {
+                if (result.error) throw new Error('keyword_volume')
+                for (const row of (result.data ?? []) as { keyword: string }[]) issue.add(row.keyword)
+              }
+            }
+            take(ranked.filter(x => !issue.has(x.keyword)))
+          }
+          return categoryRows
+        }))
+        // Alternate categories so older Agent servers with a total cap still receive both.
+        rows = Array.from({ length: Math.max(...candidates.map(list => list.length)) }, (_, i) =>
+          candidates.flatMap(list => list[i] ? [list[i]] : [])
+        ).flat()
       }
       const words: ReviewedWord[] = []
+      const counts = { 游戏: 0, 应用: 0 }
+      const seenWords = new Set<string>()
+      const full = () => settings.categories.every(category => counts[category] >= limit)
       for (const batch of chunks(rows, BATCH)) {
-        if (!asked.length && words.length >= limit) break
-        const keywords = batch.map(r => r.keyword)
+        if (!asked.length && full()) break
+        const pending = asked.length ? batch : batch.filter(row => counts[row.content_category as ReviewedWord['category']] < limit)
+        if (!pending.length) continue
+        const keywords = pending.map(r => r.keyword)
         const rankPages = new Map<string, unknown>()
         const articles = new Map<string, string[]>()
         const [ranked, raw] = await Promise.all([
@@ -137,13 +168,17 @@ export function createReviewedWordsHandler(deps: { getService: () => ReviewedWor
           list.push(row.source_url)
           articles.set(row.keyword, list)
         }
-        for (const row of batch) {
+        for (const row of pending) {
           const category = row.content_category === '游戏' || row.content_category === '应用' ? row.content_category : null
-          if (!category && !asked.length) continue
+          if (!asked.length && (!category || counts[category] >= limit || seenWords.has(row.keyword))) continue
           const links = mergeWordLinks(rankPages.get(row.keyword), articles.get(row.keyword) ?? [], 5, settings.blockedSites, settings.articleBlockedSites)
           if (!links.length || (!asked.length && links.length < settings.minLinks)) continue
           words.push({ word: row.keyword, category: (category ?? '') as ReviewedWord['category'], subcategory: row.content_subcategory, volume: row.volume, links })
-          if (!asked.length && words.length >= limit) break
+          if (!asked.length && category) {
+            counts[category]++
+            seenWords.add(row.keyword)
+          }
+          if (!asked.length && full()) break
         }
       }
       return Response.json({ words, total: words.length }, { headers })

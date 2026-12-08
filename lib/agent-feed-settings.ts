@@ -23,7 +23,7 @@ export type AgentFeedSettings = {
   blockedSites: string[] // 这些站点的链接不给（填域名，子域名也算）
   // 竞品日收（昨日新增）的文章页里不要的站点（负责人 2026-12-07：怕某个站被 K，不用它的资料）；只管文章页，排名页不受影响。
   articleBlockedSites: string[]
-  limit: number // 一次最多给几个词（1～1000）
+  limit: number // 每类一次最多给几个词（1～1000）
 }
 
 export const AGENT_FEED_DEFAULTS: AgentFeedSettings = {
