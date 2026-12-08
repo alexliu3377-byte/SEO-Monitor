@@ -71,3 +71,10 @@ export async function canAdminUseGroupSites(service: any, userId: string, role: 
   const normalizedGroupDomains = (groupDomains ?? []).map(normalizeDomain).filter(Boolean)
   return normalizedGroupDomains.length > 0 && normalizedGroupDomains.every(domain => assignedDomains.has(domain))
 }
+
+// Radar is shared with anyone who can access the group or belongs to its roster.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function canAccessRadarGroup(service: any, userId: string, role: UserRole, groupId: string) {
+  if (await canAccessTaskGroup(service, userId, role, groupId)) return true
+  return role === 'admin' && await canAccessTaskGroup(service, userId, 'normal', groupId)
+}

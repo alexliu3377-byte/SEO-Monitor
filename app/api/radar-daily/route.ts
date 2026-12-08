@@ -1,11 +1,10 @@
 import { NextResponse } from 'next/server'
 import { createClient, createServiceClient } from '@/lib/supabase-server'
-import { canAccessTaskGroup } from '@/lib/task-group-access'
+import { canAccessRadarGroup } from '@/lib/task-group-access'
 import type { UserRole } from '@/lib/user-context'
 import { DAILY_RADAR_TABS, radarDates, radarScope } from '@/lib/radar-daily'
 import { validRadarDateSelection } from '@/lib/radar-dates'
 import { radarTabDate } from '@/lib/radar-tab-state'
-import { adminRadarScopeIsSafe } from '@/lib/admin-radar-scope'
 
 export const maxDuration = 60
 export async function GET(request: Request) {
@@ -32,8 +31,7 @@ export async function GET(request: Request) {
       if (ge) throw ge
       if (!group) return NextResponse.json({ error: 'Group not found' }, { status: 404 })
       const role = profile.role as UserRole
-      const isAdminMember = role === 'admin' && await canAccessTaskGroup(db, user.id, 'normal', groupId)
-      if (!isAdminMember && !await canAccessTaskGroup(db, user.id, role, groupId)) {
+      if (!await canAccessRadarGroup(db, user.id, role, groupId)) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
       }
       scope = radarScope(group.rank_domains ?? [], group.new_domains ?? [])
@@ -43,15 +41,6 @@ export async function GET(request: Request) {
         if ((needsRank && scope.rankDomains.length === 0) || (needsNew && scope.newDomains.length === 0)) {
           return NextResponse.json({ error: '该分组未配置当前雷达栏目所需的站点范围' }, { status: 403 })
         }
-        if (role === 'admin' && !isAdminMember && !await adminRadarScopeIsSafe(db, user.id, {
-          rankDomains: needsRank ? group.rank_domains : [],
-          newDomains: needsNew ? group.new_domains : [],
-        })) {
-          return NextResponse.json({ error: '该分组没有可安全隔离的雷达站点范围' }, { status: 403 })
-        }
-      }
-      if (role === 'admin' && !isAdminMember && tab === 'volumeRising') {
-        return NextResponse.json({ error: '管理员暂不可查看跨站点搜索量上涨资料' }, { status: 403 })
       }
     }
     const integer = (key: string, fallback: number, max = 1000000) => {

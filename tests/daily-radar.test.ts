@@ -75,7 +75,7 @@ test('backfill builds every date and distinct group scope once, then prunes only
 test('page GET reads a bounded cache page and never rebuilds it inside Vercel', () => {
   const source = readFileSync('app/api/radar-daily/route.ts','utf8')
   assert.match(source,/auth\.getUser/)
-  assert.match(source,/canAccessTaskGroup/)
+  assert.match(source,/canAccessRadarGroup/)
   assert.match(source,/validRadarDate/)
   assert.match(source,/p_date: date === 'all' \? null : date/)
   assert.match(source,/rpc\('get_daily_radar_page'/)

@@ -1,9 +1,8 @@
 import { NextResponse } from 'next/server'
 import { createClient, createServiceClient } from '@/lib/supabase-server'
-import { canAccessTaskGroup } from '@/lib/task-group-access'
+import { canAccessRadarGroup } from '@/lib/task-group-access'
 import { groupHotRadarFilterHash } from '@/lib/group-hot-radar-cache'
 import type { UserRole } from '@/lib/user-context'
-import { adminRadarScopeIsSafe } from '@/lib/admin-radar-scope'
 
 export const maxDuration = 60
 
@@ -64,14 +63,8 @@ export async function GET(request: Request) {
       const { data: group, error: groupError } = await db.from('task_groups').select('rank_domains,new_domains').eq('id', groupId).maybeSingle()
       if (groupError) throw groupError
       if (!group) return NextResponse.json({ error: 'Task group not found' }, { status: 404 })
-      if (!await canAccessTaskGroup(db, user.id, profile.role as UserRole, groupId)) {
+      if (!await canAccessRadarGroup(db, user.id, profile.role as UserRole, groupId)) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-      }
-      if (profile.role === 'admin' && !await adminRadarScopeIsSafe(db, user.id, {
-        rankDomains: group.rank_domains,
-        newDomains: group.new_domains,
-      }, true)) {
-        return NextResponse.json({ error: '该分组没有可安全隔离的词库站点范围' }, { status: 403 })
       }
       expectedHash = groupHotRadarFilterHash({ rankDomains: group.rank_domains ?? [], newDomains: group.new_domains ?? [] })
     }
