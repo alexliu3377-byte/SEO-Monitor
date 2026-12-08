@@ -106,6 +106,14 @@ for (const path of ['hot-radar', 'radar-daily', 'wordlib']) {
         if (path === 'radar-daily') {
           assert.equal((await getTab('cross')).status, 200)
           assert.equal(scopedReads, 2)
+          filters.newDomains = []
+          assert.equal((await getTab('newWords')).status, 200, 'an unset column uses shared signals')
+          filters.rankDomains = []
+          const defaults = await getTab('newWords')
+          assert.equal(defaults.status, 200, 'an unset group uses the shared cache')
+          assert.match(await defaults.text(), /group keyword/)
+          assert.equal(scopedReads, 4)
+          assert.equal(sharedReads, 1)
         }
       }
     }

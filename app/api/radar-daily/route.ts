@@ -35,13 +35,7 @@ export async function GET(request: Request) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
       }
       scope = radarScope(group.rank_domains ?? [], group.new_domains ?? [])
-      if (role !== 'super' && tab !== 'volumeRising') {
-        const needsRank = ['rank', 'streak', 'cross'].includes(tab)
-        const needsNew = ['newWords', 'wordLib', 'cross'].includes(tab)
-        if ((needsRank && scope.rankDomains.length === 0) || (needsNew && scope.newDomains.length === 0)) {
-          return NextResponse.json({ error: '该分组未配置当前雷达栏目所需的站点范围' }, { status: 403 })
-        }
-      }
+      // Empty filters use shared signals while the group ID scopes completion state.
     }
     const integer = (key: string, fallback: number, max = 1000000) => {
       const raw = params.get(key)
