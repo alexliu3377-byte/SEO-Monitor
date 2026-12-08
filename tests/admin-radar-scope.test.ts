@@ -57,6 +57,9 @@ for (const path of ['hot-radar', 'radar-daily', 'wordlib']) {
     for (const role of [null, 'normal', 'admin', 'super']) {
       let membershipChecks = 0
       let sharedReads = 0
+      let adminMember = false
+      let adminAssigned = false
+      let scopedReads = 0
       const service = {
         from(table: string) {
           const record = table === 'user_profiles' ? { role }
@@ -75,7 +78,13 @@ for (const path of ['hot-radar', 'radar-daily', 'wordlib']) {
         },
         rpc: async (name: string, args: Record<string, unknown>) => {
           assert.ok(['get_daily_radar_page', 'get_wordlib_cache_page'].includes(name))
-          assert.equal(args.p_group_id, null)
+          if (args.p_group_id) {
+            assert.equal(name, 'get_daily_radar_page')
+            assert.equal(args.p_group_id, groupId)
+            assert.equal(args.p_scope, radarDaily.radarScope(['example.com'], ['example.com']).key)
+            scopedReads++
+            return { data: { cacheReady: true, data: [{ keyword: 'group keyword' }], total: 1 } }
+          }
           if (name === 'get_daily_radar_page') assert.equal(args.p_scope, 'global')
           sharedReads++
           return { data: { cacheReady: true, data: [{ keyword: 'shared keyword' }], total: 1 } }
@@ -88,9 +97,15 @@ for (const path of ['hot-radar', 'radar-daily', 'wordlib']) {
           createServiceClient: () => service,
         },
         '@/lib/task-group-access': {
-          canAccessTaskGroup: async () => { membershipChecks++; return false },
+          canAccessTaskGroup: async (_db: unknown, _id: string, accessRole: string) => {
+            membershipChecks++
+            return accessRole === 'normal' ? adminMember : accessRole === 'admin' && adminAssigned
+          },
         },
-        '@/lib/admin-radar-scope': { adminRadarScopeIsSafe: () => assert.fail('Requires group membership first') },
+        '@/lib/admin-radar-scope': { adminRadarScopeIsSafe: (_db: unknown, _id: string, filters: { rankDomains: string[]; newDomains: string[] }) => {
+          assert.ok(adminAssigned)
+          return filters.rankDomains.length === 0 && filters.newDomains.length === 1
+        } },
         '@/lib/group-hot-radar-cache': {},
         '@/lib/hot-radar': hotRadar,
         '@/lib/radar-daily': radarDaily,
@@ -107,8 +122,24 @@ for (const path of ['hot-radar', 'radar-daily', 'wordlib']) {
       if (role) assert.match(await shared.text(), /shared keyword/)
       const scoped = await exports.GET(new Request(`https://fixture.test/?groupId=${groupId}`))
       assert.equal(scoped.status, role ? 403 : 401, `group read for ${role}`)
-      assert.equal(membershipChecks, role ? 1 : 0)
+      assert.equal(membershipChecks, role ? (role === 'admin' && path === 'radar-daily' ? 2 : 1) : 0)
       assert.equal(sharedReads, role ? 1 : 0)
+      if (role === 'admin' && path === 'radar-daily') {
+        const getTab = (tab: string) => exports.GET!(new Request(
+          'https://fixture.test/?groupId=' + groupId + '&tab=' + tab,
+        ))
+        assert.equal(scopedReads, 0)
+        adminMember = true
+        const member = await getTab('newWords')
+        assert.equal(member.status, 200)
+        assert.match(await member.text(), /group keyword/)
+        assert.equal(scopedReads, 1)
+        adminMember = false
+        adminAssigned = true
+        assert.equal((await getTab('newWords')).status, 200)
+        assert.equal((await getTab('cross')).status, 403)
+        assert.equal(scopedReads, 2)
+      }
     }
   })
 }
