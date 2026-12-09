@@ -77,85 +77,110 @@ export default function AgentFeedSettingsPanel() {
     }
   }
 
-  return (
-    <section className="mt-10 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7" aria-labelledby="agent-feed-title">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 id="agent-feed-title" className="text-lg font-semibold text-slate-950">奇心 Agent 取词接口</h2>
-          <p className="mt-1 text-xs text-slate-500">
-            接口地址 <code className="rounded bg-slate-100 px-1.5 py-0.5">/api/agent/reviewed-words</code>，奇心 Agent「取词来源」里加成 API 接口，用取词密钥。
-            {updatedAt ? ` 上次保存 ${new Date(updatedAt).toLocaleString('zh-CN', { hour12: false })}` : ''}
-          </p>
-        </div>
-      </div>
+  const enabledCount = s.sources.filter(source => source.enabled).length
+  const checkbox = 'size-4 accent-emerald-600'
+  const field = 'block text-sm font-medium text-slate-700'
+  const action = 'rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-default disabled:border-transparent disabled:text-slate-300'
+  const textarea = 'mt-2 min-h-24 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-normal outline-none focus:border-emerald-500'
 
-      <div className="mt-6 grid gap-5 md:grid-cols-2">
-        <div className="md:col-span-2">
-          <h3 className="text-sm font-medium text-slate-700">取词来源</h3>
-          <p className="mt-1 text-xs text-slate-500">在 Supabase 的 agent_word_sources 表新增来源后，刷新此页即可排序或启用。</p>
-          <div className="mt-2 overflow-x-auto rounded-lg border border-slate-200">
-            <table className="w-full min-w-[430px] text-left text-sm text-slate-700" aria-label="取词来源">
-              <thead className="bg-slate-50"><tr><th className="p-3">先后</th><th className="p-3">来源</th><th className="p-3">启用</th><th className="p-3">操作</th></tr></thead>
-              <tbody className="divide-y divide-slate-200">
+  return (
+    <section className="mt-10 rounded-2xl border border-slate-200 bg-white shadow-sm" aria-labelledby="agent-feed-title">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:px-6">
+        <h2 id="agent-feed-title" className="text-lg font-semibold text-slate-950">奇心 Agent 取词接口</h2>
+        <details className="text-xs text-slate-600">
+          <summary className="cursor-pointer font-medium text-slate-700">接口地址</summary>
+          <p className="mt-2"><code className="rounded bg-slate-100 px-2 py-1">/api/agent/reviewed-words</code></p>
+        </details>
+      </header>
+
+      <div className="space-y-5 px-5 py-5 sm:px-6">
+        <section aria-labelledby="agent-feed-sources-title">
+          <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h3 id="agent-feed-sources-title" className="text-sm font-semibold text-slate-900">取词来源</h3>
+            <span className="text-xs tabular-nums text-slate-500">已启用 {enabledCount} 个</span>
+          </div>
+          <div className="overflow-x-auto rounded-xl border border-slate-200">
+            <table className="w-full min-w-[355px] text-left text-sm text-slate-700" aria-labelledby="agent-feed-sources-title">
+              <thead className="bg-slate-50 text-xs text-slate-600">
+                <tr><th scope="col" className="w-16 px-3 py-2.5">优先级</th><th scope="col" className="px-3 py-2.5">来源</th><th scope="col" className="w-16 px-3 py-2.5 text-center">启用</th><th scope="col" className="w-32 whitespace-nowrap px-3 py-2.5 text-right">排序</th></tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
                 {s.sources.map((source, index) => <tr key={source.id}>
-                  <td className="p-3 tabular-nums">{index + 1}</td>
-                  <td className="p-3">{source.name}{source.kind === 'api' && <span className="ml-2 text-xs text-slate-500">API</span>}</td>
-                  <td className="p-3"><input type="checkbox" aria-label={"启用" + source.name} checked={source.enabled} onChange={() => toggleSource(source.id)} disabled={saving} /></td>
-                  <td className="whitespace-nowrap p-3">
-                    <button type="button" disabled={saving || index === 0} onClick={() => moveSource(index, -1)} aria-label={"上移" + source.name} className="mr-2 text-emerald-700 disabled:text-slate-300">上移</button>
-                    <button type="button" disabled={saving || index === s.sources.length - 1} onClick={() => moveSource(index, 1)} aria-label={"下移" + source.name} className="text-emerald-700 disabled:text-slate-300">下移</button>
+                  <td className="px-3 py-2 tabular-nums text-slate-500">{index + 1}</td>
+                  <td className="px-3 py-2 font-medium text-slate-800">{source.name}{source.kind === 'api' && <span className="ml-2 text-xs font-normal text-slate-500">API</span>}</td>
+                  <td className="px-3 py-2 text-center"><input type="checkbox" className={checkbox} aria-label={'启用 ' + source.name} checked={source.enabled} onChange={() => toggleSource(source.id)} disabled={saving} /></td>
+                  <td className="whitespace-nowrap px-3 py-2 text-right">
+                    <button type="button" disabled={saving || index === 0} onClick={() => moveSource(index, -1)} aria-label={'上移 ' + source.name} className={action}>上移</button>
+                    <button type="button" disabled={saving || index === s.sources.length - 1} onClick={() => moveSource(index, 1)} aria-label={'下移 ' + source.name} className={action + ' ml-1'}>下移</button>
                   </td>
                 </tr>)}
+                {s.sources.length === 0 && <tr><td colSpan={4} className="px-3 py-4 text-center text-sm text-slate-500">暂无来源</td></tr>}
               </tbody>
             </table>
           </div>
-        </div>
-        <fieldset className="text-sm">
-          <legend className="font-medium text-slate-700">分类</legend>
-          <div className="mt-1.5 flex h-9 items-center gap-5">
-            {AGENT_FEED_CATEGORIES.map(c => (
-              <label key={c} className="flex items-center gap-2"><input type="checkbox" checked={s.categories.includes(c)} onChange={() => toggleCategory(c)} />{c}</label>
-            ))}
+          <details className="mt-2 text-xs text-slate-500">
+            <summary className="cursor-pointer">如何新增来源</summary>
+            <p className="mt-1.5">在 Supabase 的 <code>agent_word_sources</code> 表新增一行，刷新本页后排序和启用。</p>
+          </details>
+        </section>
+
+        <section className="rounded-xl border border-slate-200 bg-slate-50/70 p-4" aria-labelledby="agent-feed-rules-title">
+          <h3 id="agent-feed-rules-title" className="mb-3 text-sm font-semibold text-slate-900">取词条件</h3>
+          <div className="grid grid-cols-1 gap-4 min-[420px]:grid-cols-2 lg:grid-cols-4">
+            <fieldset className="text-sm text-slate-700">
+              <legend className="font-medium">分类</legend>
+              <div className="mt-2 flex h-9 flex-wrap items-center gap-x-4">
+                {AGENT_FEED_CATEGORIES.map(c => <label key={c} className="inline-flex items-center gap-1.5"><input type="checkbox" className={checkbox} checked={s.categories.includes(c)} onChange={() => toggleCategory(c)} disabled={saving} />{c}</label>)}
+              </div>
+            </fieldset>
+            <label className={field}>
+              搜索量上限
+              <input className={input + ' mt-2'} type="number" min={1} placeholder="不限" value={maxVolume} onChange={e => setMaxVolume(e.target.value)} disabled={saving} />
+            </label>
+            <label className={field}>
+              最少链接数
+              <input className={input + ' mt-2'} type="number" min={1} max={5} value={s.minLinks} onChange={e => set({ minLinks: Number(e.target.value) || 1 })} disabled={saving} />
+            </label>
+            <label className={field}>
+              每类单次上限
+              <input className={input + ' mt-2'} type="number" min={1} max={1000} value={s.limit} onChange={e => set({ limit: Number(e.target.value) || 1000 })} disabled={saving} />
+            </label>
           </div>
-        </fieldset>
-        <div className="grid grid-cols-3 gap-3 md:col-span-2">
-          <label className="block text-sm">
-            <span className="font-medium text-slate-700">搜索量上限</span>
-            <input className={`${input} mt-1.5`} type="number" min={1} placeholder="不限" value={maxVolume} onChange={e => setMaxVolume(e.target.value)} />
-          </label>
-          <label className="block text-sm">
-            <span className="font-medium text-slate-700">至少几条链接</span>
-            <input className={`${input} mt-1.5`} type="number" min={1} max={5} value={s.minLinks} onChange={e => set({ minLinks: Number(e.target.value) || 1 })} />
-          </label>
-          <label className="block text-sm">
-            <span className="font-medium text-slate-700">每类一次最多几个词</span>
-            <input className={`${input} mt-1.5`} type="number" min={1} max={1000} value={s.limit} onChange={e => set({ limit: Number(e.target.value) || 1000 })} />
-          </label>
-        </div>
-        <fieldset className="text-sm">
-          <legend className="font-medium text-slate-700">链接用哪些</legend>
-          <div className="mt-1.5 flex flex-col gap-2">
-            <label className="flex items-center gap-2"><input type="checkbox" checked={s.rankLinks} onChange={e => set({ rankLinks: e.target.checked, articleLinks: e.target.checked ? s.articleLinks : true })} />排名词的页面（带标题，先给）</label>
-            <label className="flex items-center gap-2"><input type="checkbox" checked={s.articleLinks} onChange={e => set({ articleLinks: e.target.checked, rankLinks: e.target.checked ? s.rankLinks : true })} />竞品日收的文章页（没有标题）</label>
+        </section>
+
+        <details className="rounded-xl border border-slate-200">
+          <summary className="cursor-pointer rounded-xl px-4 py-3 text-sm font-semibold text-slate-900 hover:bg-slate-50">链接来源与排除站点</summary>
+          <div className="space-y-4 border-t border-slate-100 px-4 py-4">
+            <fieldset className="text-sm text-slate-700">
+              <legend className="font-medium">可用链接</legend>
+              <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
+                <label className="inline-flex items-center gap-2"><input type="checkbox" className={checkbox} checked={s.rankLinks} onChange={e => set({ rankLinks: e.target.checked, articleLinks: e.target.checked ? s.articleLinks : true })} disabled={saving} />排名词页面</label>
+                <label className="inline-flex items-center gap-2"><input type="checkbox" className={checkbox} checked={s.articleLinks} onChange={e => set({ articleLinks: e.target.checked, rankLinks: e.target.checked ? s.rankLinks : true })} disabled={saving} />竞品日收文章页</label>
+              </div>
+            </fieldset>
+            <div className="grid gap-4 md:grid-cols-2">
+              <label className={field}>
+                不要的站点
+                <textarea className={textarea} placeholder="一行一个域名" value={sites} onChange={e => setSites(e.target.value)} disabled={saving} />
+                <span className="mt-1 block text-xs font-normal text-slate-500">排除这些站点和子域名的全部链接。</span>
+              </label>
+              <label className={field}>
+                仅竞品日收排除的站点
+                <textarea className={textarea} placeholder="一行一个域名" value={articleSites} onChange={e => setArticleSites(e.target.value)} disabled={saving} />
+                <span className="mt-1 block text-xs font-normal text-slate-500">只过滤日收文章页，仍可使用排名页。</span>
+              </label>
+            </div>
           </div>
-        </fieldset>
-        <label className="block text-sm">
-          <span className="font-medium text-slate-700">不要的站点</span>
-          <textarea className="mt-1.5 h-24 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-emerald-400" placeholder={'一行一个域名，例如\n333ttt.com'} value={sites} onChange={e => setSites(e.target.value)} />
-          <span className="mt-1 block text-xs text-slate-500">这些站点（含子域名）的链接不给；去掉后链接不够的词也不给。</span>
-        </label>
-        {/* 负责人 2026-12-07：怕某个站被 K，竞品日收（昨日新增）里不用它的文章页做资料；排名页不受影响。 */}
-        <label className="block text-sm">
-          <span className="font-medium text-slate-700">竞品日收（昨日新增）不要的站点</span>
-          <textarea className="mt-1.5 h-24 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-emerald-400" placeholder={'一行一个域名，例如\nabc.com'} value={articleSites} onChange={e => setArticleSites(e.target.value)} />
-          <span className="mt-1 block text-xs text-slate-500">只去掉竞品日收文章页里这些站点（含子域名）的链接，排名词的页面照给。</span>
-        </label>
+        </details>
       </div>
 
-      <div className="mt-6 flex items-center justify-end gap-4">
-        {note && <p role="status" className={`text-sm ${note.bad ? 'text-red-600' : 'text-emerald-700'}`}>{note.text}</p>}
-        <button type="button" onClick={save} disabled={saving} className="h-9 rounded-lg bg-emerald-600 px-5 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60">{saving ? '保存中…' : '保存'}</button>
-      </div>
+      <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-5 py-3 sm:px-6">
+        <div className="text-xs text-slate-500">
+          {note ? <p role="status" className={note.bad ? 'text-red-600' : 'text-emerald-700'}>{note.text}</p>
+            : updatedAt ? '上次保存 ' + new Date(updatedAt).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Kuala_Lumpur' }) : null}
+        </div>
+        <button type="button" onClick={save} disabled={saving} className="ml-auto h-9 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60">{saving ? '保存中…' : '保存设置'}</button>
+      </footer>
     </section>
   )
 }
