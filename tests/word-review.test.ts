@@ -145,6 +145,43 @@ test('[R5] 设置整理：坏的值用默认；站点写法放宽、去重；两
   assert.equal(cleanAgentFeedSettings({ maxVolume: '' }).maxVolume, null)
 })
 
+test('blocked sites are omitted from feed and link fill, while other sources remain', async () => {
+  const { service } = database({
+    app_settings: [{ key: 'agent_word_feed', value: { blockedSites: ['www.watermarked.example'] } }],
+    keyword_volume: ['只有水印', '有其他来源'].map(keyword => ({ keyword, content_category: '游戏', review_status: 'ok' })),
+    keyword_rank_pages: ['只有水印', '有其他来源'].map(keyword => ({ keyword, pages: [{ url: 'https://m.watermarked.example/guide' }] })),
+    raw_keywords: [
+      { keyword: '只有水印', source_url: 'https://watermarked.example/article' },
+      { keyword: '有其他来源', source_url: 'https://clean.example/game' },
+    ],
+  })
+  const handler = createReviewedWordsHandler({ getService: () => service, getKeys: () => [KEY] })
+  for (const suffix of ['', '?words=' + encodeURIComponent('只有水印,有其他来源')]) {
+    const response = await get(handler, '/api/agent/reviewed-words' + suffix)
+    assert.equal(response.status, 200)
+    const { words } = await response.json()
+    assert.deepEqual(words.map((row: { word: string; links: { url: string }[] }) =>
+      [row.word, row.links.map(link => link.url)]), [['有其他来源', ['https://clean.example/game']]])
+  }
+})
+
+test('manual package names use the same standard field in reviewed and ranked feeds', async () => {
+  for (const words of ['reviewed', 'ranked']) {
+    const row = { keyword: '我世界下载', content_category: '游戏', volume: 100 }
+    const { service } = database({
+      app_settings: [{ key: 'agent_word_feed', value: { words } }],
+      keyword_volume: [{ ...row, review_status: 'ok', package_name: '我的世界' }],
+      keyword_rank_pages: [{ ...row, pages: [{ url: 'https://example.test/game' }] }],
+    })
+    const handler = createReviewedWordsHandler({ getService: () => service, getKeys: () => [KEY] })
+    const response = await get(handler, '/api/agent/reviewed-words')
+    assert.equal(response.status, 200)
+    const body = await response.json()
+    assert.equal(body.words[0].word, '我世界下载')
+    assert.equal(body.words[0].package, '我的世界')
+  }
+})
+
 test('each enabled category retains its own quota after link filtering', async () => {
   const ranked = ['游戏', '应用'].flatMap(category => Array.from({ length: 7 }, (_, i) => ({
     keyword: category + i, content_category: category, volume: 100,

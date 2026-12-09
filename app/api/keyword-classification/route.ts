@@ -47,9 +47,13 @@ export async function GET(request: Request) {
   const category = searchParams.get('category') || ''
   const subcategory = searchParams.get('subcategory') || ''
   const search = (searchParams.get('q') || '').trim().slice(0, 100)
+  const maxVolume = searchParams.get('maxVolume')?.trim()
+  if (maxVolume && (!/^\d+$/.test(maxVolume) || !Number.isSafeInteger(Number(maxVolume)) || Number(maxVolume) > 2147483647)) {
+    return NextResponse.json({ error: '搜索量上限必须是有效的非负整数' }, { status: 400 })
+  }
 
   let query = access.service.from('word_review_queue')
-    .select('keyword, volume, content_category, content_subcategory, classification_status, review_status, review_note, review_at, link_count', { count: 'exact' })
+    .select('keyword, volume, content_category, content_subcategory, classification_status, review_status, review_note, review_at, link_count, package_name', { count: 'exact' })
     .eq('review_status', review)
   if (linkedOnly) query = query.gt('link_count', 0)
   if (category) {
@@ -58,6 +62,7 @@ export async function GET(request: Request) {
       : query.eq('content_category', category)
   }
   if (subcategory) query = query.eq('content_subcategory', subcategory)
+  if (maxVolume) query = query.lte('volume', Number(maxVolume))
   if (search) query = query.ilike('keyword', `%${search}%`)
   query = review === 'pending'
     ? query.order('volume', { ascending: false }).order('keyword', { ascending: true })
@@ -80,7 +85,7 @@ export async function GET(request: Request) {
   }
 }
 
-type Decision = { keyword: string; category: unknown; subcategory: unknown }
+type Decision = { keyword: string; category: unknown; subcategory: unknown; packageName?: unknown }
 // 确认＝能做：分类要有效（小类可以不选）。返回错误文字，或 null。
 function classificationError(keyword: string, category: unknown, subcategory: unknown): string | null {
   if (!isKeywordPrimaryCategory(category)) return `「${keyword}」请先选一级分类`
@@ -101,6 +106,39 @@ export async function PATCH(request: Request) {
   } | null
   const service = access.service
   const now = new Date().toISOString()
+
+  if (body?.action === 'review') {
+    if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 100) {
+      return NextResponse.json({ error: '单次请选择 1～100 个关键词' }, { status: 400 })
+    }
+    const keywords = new Set<string>()
+    const items = []
+    for (const item of body.items) {
+      const keyword = typeof item?.keyword === 'string' ? item.keyword.trim() : ''
+      if (!keyword || keywords.has(keyword) || (item.decision !== 'ok' && item.decision !== 'issue')) {
+        return NextResponse.json({ error: '审核结果无效或关键词重复' }, { status: 400 })
+      }
+      keywords.add(keyword)
+      if (item.decision === 'ok') {
+        const problem = classificationError(keyword, item.category, item.subcategory)
+        if (problem) return NextResponse.json({ error: problem }, { status: 400 })
+      }
+      items.push({ keyword, decision: item.decision, category: item.category,
+        package_name: typeof item.packageName === 'string' ? item.packageName.trim().slice(0, 100) : null,
+        subcategory: typeof item.subcategory === 'string' ? item.subcategory.trim() : null })
+    }
+    const note = typeof body.note === 'string' ? body.note.trim().slice(0, 200) : ''
+    const { error } = await service.rpc('submit_pending_word_review', {
+      p_items: items, p_note: note, p_user_id: access.userId,
+    })
+    if (error?.code === '40001') return NextResponse.json({ error: '部分关键词已被处理，请重新查询后提交' }, { status: 409 })
+    if (error) {
+      console.error('Batch word review failed:', error.message)
+      return NextResponse.json({ error: '审核提交失败，请重试' }, { status: 500 })
+    }
+    revalidateTag(SUMMARY_TAG, { expire: 0 })
+    return NextResponse.json({ ok: true, updated: items.length })
+  }
 
   // 确认（能做），可以一次多个：每个词带着页面上选的大类、小类。
   if (body?.action === 'approve') {
@@ -123,6 +161,7 @@ export async function PATCH(request: Request) {
         classification_source: 'manual',
         classification_confidence: 1,
         classification_reason: '人工审核',
+        ...(typeof item.packageName === 'string' ? { package_name: item.packageName.trim().slice(0, 100) || null } : {}),
         reviewed_at: now,
         review_status: 'ok',
         review_note: null,

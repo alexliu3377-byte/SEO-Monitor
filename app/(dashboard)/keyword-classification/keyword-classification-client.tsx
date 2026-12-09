@@ -10,7 +10,6 @@ import {
   type KeywordClassificationStatus,
   type KeywordPrimaryCategory,
 } from '@/lib/keyword-classification'
-import { buildExportCsv, type ExportRow } from '@/lib/keyword-rank-pages-csv'
 import { REVIEW_LABELS, REVIEW_STATUSES, type ReviewStatus } from '@/lib/word-review-status'
 
 // 词库审核（负责人 2026-12-03，原来的「词库补充」）：审核词能不能做、是什么类别。不再按站点补充。
@@ -27,6 +26,7 @@ type Row = {
   review_note: string | null
   review_at: string | null
   link_count: number
+  package_name: string | null
 }
 
 type SummaryRow = {
@@ -39,7 +39,7 @@ type SummaryRow = {
   rising_count: number
 }
 
-type Draft = { category: KeywordPrimaryCategory | ''; subcategory: string }
+type Draft = { category: KeywordPrimaryCategory | ''; subcategory: string; packageName: string }
 
 const CARD_ORDER = ['待分类', ...KEYWORD_PRIMARY_CATEGORIES] as const
 const CARD_STYLE: Record<string, string> = {
@@ -56,69 +56,14 @@ function formatNumber(value: number) {
   return Number(value || 0).toLocaleString('zh-CN')
 }
 
-// 导出词和链接（2026-11-20）：按页读提前算好的「词 → 竞品下载站页面」表，在浏览器里拼成 CSV 下载。
-function WordLinksExport() {
-  const [maxVolume, setMaxVolume] = useState('1000')
-  const [progress, setProgress] = useState('')
-  const [note, setNote] = useState('')
-  const [failure, setFailure] = useState('')
-
-  async function run() {
-    const limit = Number.parseInt(maxVolume, 10)
-    if (!Number.isInteger(limit) || limit < 1 || limit > 100000) { setFailure('搜索量上限要填 1～100000'); return }
-    setFailure(''); setNote(''); setProgress('正在读取…')
-    try {
-      const rows: ExportRow[] = []
-      let offset = 0, total = 0, refreshedAt: string | null = null
-      for (let guard = 0; guard < 1000; guard++) {
-        const response = await fetch(`/api/keyword-rank-pages?offset=${offset}&maxVolume=${limit}`, { cache: 'no-store' })
-        const data = await response.json()
-        if (!response.ok) throw new Error(data.error || '导出失败')
-        rows.push(...data.rows)
-        total = data.total
-        if (data.refreshedAt && (!refreshedAt || data.refreshedAt > refreshedAt)) refreshedAt = data.refreshedAt
-        setProgress(`已读取 ${formatNumber(rows.length)} / ${formatNumber(total)} 个词…`)
-        if (data.end) break
-        offset = data.nextOffset
-      }
-      const link = document.createElement('a')
-      link.href = URL.createObjectURL(new Blob([buildExportCsv(rows)], { type: 'text/csv;charset=utf-8' }))
-      link.download = `词和链接-搜索量${limit}以下-${new Date().toISOString().slice(0, 10)}.csv`
-      link.click()
-      setTimeout(() => URL.revokeObjectURL(link.href), 10_000)
-      const withLinks = rows.filter(row => row.pageCount > 0).length
-      setNote(`已导出 ${formatNumber(rows.length)} 个词，其中有链接的 ${formatNumber(withLinks)} 个${refreshedAt ? `；资料更新于 ${new Date(refreshedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Kuala_Lumpur' })}` : ''}`)
-    } catch (reason) {
-      setFailure(reason instanceof Error ? reason.message : '导出失败')
-    } finally {
-      setProgress('')
-    }
-  }
-
-  return (
-    <div className="flex flex-col items-end gap-1">
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <label className="flex items-center gap-1.5 text-sm text-slate-600">
-          搜索量上限
-          <input type="number" min={1} max={100000} value={maxVolume} onChange={event => setMaxVolume(event.target.value)} disabled={Boolean(progress)} className="min-h-11 w-24 rounded-lg border border-slate-200 px-2 text-sm tabular-nums focus:border-emerald-500 focus:outline-none" />
-        </label>
-        <button type="button" onClick={run} disabled={Boolean(progress)} className="btn-secondary min-h-11 px-4 disabled:opacity-40">{progress ? '导出中…' : '导出词和链接'}</button>
-      </div>
-      <p aria-live="polite" className={`max-w-md text-right text-xs ${failure ? 'text-red-600' : 'text-slate-500'}`}>
-        {failure || progress || note || '已确认的游戏/应用词，每个词最多 5 个竞品下载站链接和标题（最近 30 天排名，每天排名抓取后更新）；不含搜索量'}
-      </p>
-    </div>
-  )
-}
-
 const TAB_HINT: Record<ReviewStatus, string> = {
-  pending: '选好一级分类（二级可不选），能做就点「确认」，不能做点「标记问题」写原因。',
+  pending: '每行先选 ✓ 能做或 × 有问题，选完一起提交。能做的词须选一级分类。',
   ok: '已确认能做的词。游戏和应用词会带着链接交给奇心 Agent；发现不对可以改成有问题。',
   issue: '标记了问题、暂时不做的词。看过觉得能做，选好分类点「捞回来做」。',
 }
 const BTN = 'inline-flex h-8 min-h-0 items-center justify-center whitespace-nowrap rounded-md px-2.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50'
 
-export function KeywordClassificationClient({ canDelete, canExport = false }: { canDelete: boolean; canExport?: boolean }) {
+export function KeywordClassificationClient({ canDelete }: { canDelete: boolean }) {
   const [items, setItems] = useState<Row[]>([])
   const [summary, setSummary] = useState<SummaryRow[]>([])
   const [total, setTotal] = useState(0)
@@ -129,6 +74,8 @@ export function KeywordClassificationClient({ canDelete, canExport = false }: { 
   const [subcategory, setSubcategory] = useState('')
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState('')
+  const [maxVolumeInput, setMaxVolumeInput] = useState('')
+  const [maxVolume, setMaxVolume] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState('')
@@ -136,6 +83,8 @@ export function KeywordClassificationClient({ canDelete, canExport = false }: { 
   const [notice, setNotice] = useState('')
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [selectedKeywords, setSelectedKeywords] = useState<Set<string>>(new Set())
+  const [decisions, setDecisions] = useState<Record<string, 'ok' | 'issue'>>({})
+  const [reviewNote, setReviewNote] = useState('')
   const pageSize = 50
 
   const load = useCallback(async () => {
@@ -146,24 +95,28 @@ export function KeywordClassificationClient({ canDelete, canExport = false }: { 
       if (category) params.set('category', category)
       if (subcategory) params.set('subcategory', subcategory)
       if (search) params.set('q', search)
+      if (maxVolume) params.set('maxVolume', maxVolume)
       const response = await fetch(`/api/keyword-classification?${params}`, { cache: 'no-store' })
       const body = await response.json()
       if (!response.ok) throw new Error(body.error || '词库审核资料读取失败')
       const rows = (body.items ?? []) as Row[]
       setItems(rows)
       setSelectedKeywords(new Set())
+      setDecisions({})
+      setReviewNote('')
       setSummary((body.summary ?? []) as SummaryRow[])
       setTotal(Number(body.total) || 0)
       setDrafts(Object.fromEntries(rows.map(row => [row.keyword, {
         category: row.content_category ?? '',
         subcategory: row.content_subcategory ?? '',
+        packageName: row.package_name ?? '',
       }])))
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : '词库审核资料读取失败')
     } finally {
       setLoading(false)
     }
-  }, [category, linkedOnly, page, review, search, subcategory])
+  }, [category, linkedOnly, maxVolume, page, review, search, subcategory])
 
   useEffect(() => { void load() }, [load])
 
@@ -202,7 +155,7 @@ export function KeywordClassificationClient({ canDelete, canExport = false }: { 
 
   function updateDraft(keyword: string, next: Partial<Draft>) {
     setDrafts(current => {
-      const previous = current[keyword] ?? { category: '', subcategory: '' }
+      const previous = current[keyword] ?? { category: '', subcategory: '', packageName: '' }
       const merged = { ...previous, ...next }
       if (next.category !== undefined && next.category !== previous.category) merged.subcategory = ''
       return { ...current, [keyword]: merged }
@@ -249,7 +202,7 @@ export function KeywordClassificationClient({ canDelete, canExport = false }: { 
   async function approve(keywords: string[]) {
     const missing = keywords.filter(keyword => !drafts[keyword]?.category)
     if (missing.length) { setError(`请先给「${missing.slice(0, 3).join('、')}」${missing.length > 3 ? `等 ${missing.length} 个词` : ''}选一级分类`); return }
-    const list = keywords.map(keyword => ({ keyword, category: drafts[keyword].category, subcategory: drafts[keyword].subcategory }))
+    const list = keywords.map(keyword => ({ keyword, category: drafts[keyword].category, subcategory: drafts[keyword].subcategory, packageName: drafts[keyword].packageName }))
     await send({ action: 'approve', items: list }, '确认失败', `已确认 ${list.length} 个词能做`)
   }
 
@@ -258,6 +211,29 @@ export function KeywordClassificationClient({ canDelete, canExport = false }: { 
     const note = window.prompt(`标记 ${keywords.length} 个词有问题，写一下原因（可以不写）：`, '')
     if (note === null) return
     await send({ action: 'issue', keywords, note }, '标记问题失败', `已把 ${keywords.length} 个词标为有问题`)
+  }
+
+  function chooseDecision(keyword: string, decision: 'ok' | 'issue') {
+    setDecisions(current => {
+      const next = { ...current }
+      if (next[keyword] === decision) delete next[keyword]
+      else return { ...current, [keyword]: decision }
+      return next
+    })
+  }
+
+  function markSelected(decision: 'ok' | 'issue') {
+    setDecisions(current => ({ ...current, ...Object.fromEntries([...selectedKeywords].map(keyword => [keyword, decision])) }))
+    setSelectedKeywords(new Set())
+  }
+
+  async function submitReview() {
+    const entries = Object.entries(decisions)
+    const missing = entries.find(([keyword, decision]) => decision === 'ok' && !drafts[keyword]?.category)
+    if (missing) { setError('请先给「' + missing[0] + '」选一级分类'); return }
+    const items = entries.map(([keyword, decision]) => ({ keyword, decision, ...drafts[keyword] }))
+    const good = entries.filter(([, decision]) => decision === 'ok').length
+    await send({ action: 'review', items, note: reviewNote }, '审核提交失败', '已提交：能做 ' + good + ' 个，有问题 ' + (items.length - good) + ' 个')
   }
 
   async function removeKeyword(row: Row) {
@@ -283,7 +259,7 @@ export function KeywordClassificationClient({ canDelete, canExport = false }: { 
 
   const selected = [...selectedKeywords]
   const approveLabel = review === 'issue' ? '捞回来做' : review === 'ok' ? '保存分类' : '确认'
-  const columns = review === 'issue' ? 8 : 7
+  const columns = review === 'issue' ? 9 : 8
 
   return (
     <div className="p-6">
@@ -292,7 +268,6 @@ export function KeywordClassificationClient({ canDelete, canExport = false }: { 
           <h1 className="text-2xl font-bold text-slate-950">词库审核</h1>
           <p className="mt-1 text-sm text-slate-500">审核词能不能做、是什么类别。能做的游戏和应用词会带着链接交给奇心 Agent。</p>
         </div>
-        {canExport && <WordLinksExport />}
       </div>
 
       {error && <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
@@ -335,39 +310,54 @@ export function KeywordClassificationClient({ canDelete, canExport = false }: { 
             <input type="checkbox" checked={linkedOnly} onChange={event => { setLinkedOnly(event.target.checked); setPage(0) }} className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" />
             只看有链接的
           </label>
-          <form onSubmit={event => { event.preventDefault(); setSearch(query.trim()); setPage(0) }} className="flex h-9 min-w-[220px] basis-[280px] grow items-stretch gap-2 xl:max-w-[420px]">
+          <form onSubmit={event => { event.preventDefault(); if (page === 0 && query.trim() === search && maxVolumeInput.trim() === maxVolume) void load(); else { setSearch(query.trim()); setMaxVolume(maxVolumeInput.trim()); setPage(0) } }} className="flex h-9 min-w-[220px] basis-[280px] grow items-stretch gap-2 xl:max-w-[420px]">
             <input aria-label="搜索关键词" value={query} onChange={event => setQuery(event.target.value)} placeholder="输入关键词…" className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:ring-2 focus:ring-green-500" />
-            <button type="submit" disabled={loading} className="inline-flex h-9 min-h-0 shrink-0 items-center justify-center rounded-lg bg-green-500 px-4 text-sm font-medium text-white transition-colors hover:bg-green-600 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-1 disabled:opacity-50">{loading ? '查询中...' : '查询'}</button>
+            <input aria-label="列表搜索量上限" type="number" min={0} max={2147483647} value={maxVolumeInput} onChange={event => setMaxVolumeInput(event.target.value)} placeholder="搜索量上限" className="h-9 w-28 rounded-lg border border-slate-200 bg-white px-2 text-sm" />
+            <button type="submit" disabled={loading || saving} className="inline-flex h-9 min-h-0 shrink-0 items-center justify-center rounded-lg bg-green-500 px-4 text-sm font-medium text-white transition-colors hover:bg-green-600 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-1 disabled:opacity-50">{loading ? '查询中...' : '查询'}</button>
           </form>
-          {review !== 'ok' && <button type="button" disabled={saving || selected.length === 0} onClick={() => void approve(selected)} className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-lg bg-emerald-600 px-3 text-sm font-medium text-white hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-40">{review === 'issue' ? '批量捞回来做' : '批量确认'}</button>}
-          {review !== 'issue' && <button type="button" disabled={saving || selected.length === 0} onClick={() => void markIssue(selected)} className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-amber-200 bg-amber-50 px-3 text-sm font-medium text-amber-700 hover:bg-amber-100 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-40">批量标记问题</button>}
+          {review === 'issue' && <button type="button" disabled={saving || selected.length === 0} onClick={() => void approve(selected)} className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-lg bg-emerald-600 px-3 text-sm font-medium text-white hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-40">{review === 'issue' ? '批量捞回来做' : '批量确认'}</button>}
+          {review === 'ok' && <button type="button" disabled={saving || selected.length === 0} onClick={() => void markIssue(selected)} className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-amber-200 bg-amber-50 px-3 text-sm font-medium text-amber-700 hover:bg-amber-100 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-40">批量标记问题</button>}
         </div>
 
+        {review === 'pending' && <div className="flex flex-wrap items-center justify-end gap-2 border-b border-slate-200 px-4 py-2">
+          <button type="button" disabled={loading || saving || selected.length === 0} onClick={() => markSelected('ok')} className={BTN + ' bg-emerald-50 text-emerald-700'}>批量 ✓ 能做</button>
+          <button type="button" disabled={loading || saving || selected.length === 0} onClick={() => markSelected('issue')} className={BTN + ' bg-amber-50 text-amber-700'}>批量 × 有问题</button>
+          {Object.values(decisions).includes('issue') && <input aria-label="问题原因" value={reviewNote} maxLength={200} onChange={event => setReviewNote(event.target.value)} placeholder="问题原因（可选）" className="h-9 rounded-lg border border-slate-200 px-3 text-sm" />}
+          <button type="button" disabled={loading || saving || Object.keys(decisions).length === 0} onClick={() => void submitReview()} className="h-9 rounded-lg bg-emerald-600 px-3 text-sm font-medium text-white disabled:opacity-40">
+            {saving ? '提交中…' : '提交审核（' + Object.keys(decisions).length + '）'}
+          </button>
+        </div>}
+
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1050px] table-fixed" aria-label="词库审核列表">
-            <colgroup><col className="w-12" /><col className="w-60" /><col className="w-24" /><col className="w-20" /><col className="w-32" /><col className="w-40" />{review === 'issue' && <col />}<col className={canDelete && review === 'issue' ? 'w-56' : 'w-44'} /></colgroup>
+          <table className="w-full min-w-[1190px] table-fixed" aria-label="词库审核列表">
+            <colgroup><col className="w-12" /><col className="w-60" /><col className="w-24" /><col className="w-20" /><col className="w-32" /><col className="w-40" /><col className="w-40" />{review === 'issue' && <col />}<col className={canDelete && review === 'issue' ? 'w-56' : 'w-44'} /></colgroup>
             <thead className="bg-slate-50"><tr>
-              <th className="table-th"><input type="checkbox" aria-label="全选当前页" checked={items.length > 0 && items.every(row => selectedKeywords.has(row.keyword))} onChange={toggleAllKeywords} className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" /></th>
-              <th className="table-th">关键词</th><th className="table-th text-right">搜索量</th><th className="table-th text-right" title="排名词页面链接数">链接</th><th className="table-th">一级分类</th><th className="table-th">二级分类</th>
+              <th className="table-th"><input type="checkbox" aria-label="全选当前页" checked={items.length > 0 && items.every(row => selectedKeywords.has(row.keyword))} onChange={toggleAllKeywords} disabled={saving} className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" /></th>
+              <th className="table-th">关键词</th><th className="table-th text-right">搜索量</th><th className="table-th text-right" title="排名词页面链接数">链接</th><th className="table-th">一级分类</th><th className="table-th">二级分类</th><th className="table-th">安装包名称</th>
               {review === 'issue' && <th className="table-th">问题</th>}
               <th className="table-th text-right">操作</th>
             </tr></thead>
             <tbody className="divide-y divide-slate-100">
               {loading ? <tr><td colSpan={columns} className="px-4 py-16 text-center text-sm text-slate-400">正在读取…</td></tr> : items.length === 0 ? <tr><td colSpan={columns} className="px-4 py-16 text-center text-sm text-slate-400">当前筛选下没有词</td></tr> : items.map(row => {
-                const draft = drafts[row.keyword] ?? { category: '', subcategory: '' }
+                const draft = drafts[row.keyword] ?? { category: '', subcategory: '', packageName: '' }
                 const subOptions = subcategoriesFor(draft.category)
-                const changed = draft.category !== (row.content_category ?? '') || draft.subcategory !== (row.content_subcategory ?? '')
+                const changed = draft.category !== (row.content_category ?? '') || draft.subcategory !== (row.content_subcategory ?? '') || draft.packageName !== (row.package_name ?? '')
                 return <tr key={row.keyword} className={selectedKeywords.has(row.keyword) ? 'bg-emerald-50/60 hover:bg-emerald-50/80' : 'hover:bg-slate-50/70'}>
-                  <td className="table-td align-middle"><input type="checkbox" aria-label={`选择 ${row.keyword}`} checked={selectedKeywords.has(row.keyword)} onChange={() => toggleKeyword(row.keyword)} className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" /></td>
+                  <td className="table-td align-middle"><input type="checkbox" aria-label={`选择 ${row.keyword}`} checked={selectedKeywords.has(row.keyword)} onChange={() => toggleKeyword(row.keyword)} disabled={saving} className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" /></td>
                   <td className="table-td align-middle"><span className="block truncate font-medium text-slate-900" title={row.keyword}>{row.keyword}</span></td>
                   <td className="table-td align-middle text-right font-semibold tabular-nums text-slate-800">{formatNumber(row.volume)}</td>
                   <td className="table-td align-middle text-right tabular-nums text-slate-600">{row.link_count || <span className="text-slate-300">0</span>}</td>
                   <td className="table-td align-middle"><select aria-label={`${row.keyword}一级分类`} value={draft.category} onChange={event => updateDraft(row.keyword, { category: event.target.value as KeywordPrimaryCategory | '' })} className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs focus:border-emerald-500 focus:outline-none"><option value="">请选择</option>{KEYWORD_PRIMARY_CATEGORIES.map(value => <option key={value} value={value}>{value === '-' ? '未能判断' : value}</option>)}</select></td>
                   <td className="table-td align-middle">{subOptions.length > 0 ? <select aria-label={`${row.keyword}二级分类`} value={draft.subcategory} onChange={event => updateDraft(row.keyword, { subcategory: event.target.value })} className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs focus:border-emerald-500 focus:outline-none"><option value="">不选</option>{subOptions.map(value => <option key={value} value={value}>{value}</option>)}</select> : <span className="text-slate-300">—</span>}</td>
+                  <td className="table-td align-middle"><input aria-label={row.keyword + '安装包名称'} value={draft.packageName} onChange={event => updateDraft(row.keyword, { packageName: event.target.value })} disabled={saving} placeholder="可空" maxLength={100} className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs focus:border-emerald-500 focus:outline-none" /></td>
                   {review === 'issue' && <td className="table-td align-middle"><span className="block truncate text-sm text-amber-700" title={row.review_note ?? ''}>{row.review_note || '—'}</span></td>}
                   <td className="table-td align-middle text-right"><span className="inline-flex items-center justify-end gap-1.5">
-                    {(review !== 'ok' || changed) && <button type="button" disabled={saving || deleting === row.keyword} onClick={() => void approve([row.keyword])} className={`${BTN} bg-emerald-600 text-white hover:bg-emerald-700 focus:ring-emerald-500`}>{approveLabel}</button>}
-                    {review !== 'issue' && <button type="button" disabled={saving || deleting === row.keyword} onClick={() => void markIssue([row.keyword])} className={`${BTN} border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 focus:ring-amber-500`}>标记问题</button>}
+                    {review === 'pending' && <>
+                      <button type="button" aria-label={'能做 ' + row.keyword} aria-pressed={decisions[row.keyword] === 'ok'} disabled={saving} onClick={() => chooseDecision(row.keyword, 'ok')} className={BTN + (decisions[row.keyword] === 'ok' ? ' bg-emerald-600 text-white' : ' bg-emerald-50 text-emerald-700')}>✓ 能做</button>
+                      <button type="button" aria-label={'有问题 ' + row.keyword} aria-pressed={decisions[row.keyword] === 'issue'} disabled={saving} onClick={() => chooseDecision(row.keyword, 'issue')} className={BTN + (decisions[row.keyword] === 'issue' ? ' bg-amber-600 text-white' : ' bg-amber-50 text-amber-700')}>× 有问题</button>
+                    </>}
+                    {review !== 'pending' && (review !== 'ok' || changed) && <button type="button" disabled={saving || deleting === row.keyword} onClick={() => void approve([row.keyword])} className={`${BTN} bg-emerald-600 text-white hover:bg-emerald-700 focus:ring-emerald-500`}>{approveLabel}</button>}
+                    {review === 'ok' && <button type="button" disabled={saving || deleting === row.keyword} onClick={() => void markIssue([row.keyword])} className={`${BTN} border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 focus:ring-amber-500`}>标记问题</button>}
                     {canDelete && review === 'issue' && <button type="button" disabled={Boolean(deleting) || saving} onClick={() => void removeKeyword(row)} className={`${BTN} border border-red-200 bg-white text-red-600 hover:bg-red-50 focus:ring-red-500`}>{deleting === row.keyword ? '删除中' : '永久删除'}</button>}
                   </span></td>
                 </tr>
@@ -376,7 +366,7 @@ export function KeywordClassificationClient({ canDelete, canExport = false }: { 
           </table>
         </div>
 
-        <SimplePagination page={page} total={total} pageSize={pageSize} disabled={loading} onChange={setPage} />
+        <SimplePagination page={page} total={total} pageSize={pageSize} disabled={loading || saving} onChange={setPage} />
       </section>
     </div>
   )
