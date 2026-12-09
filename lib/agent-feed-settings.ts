@@ -10,11 +10,33 @@ export const AGENT_FEED_WORDS_LABELS: Record<AgentFeedWords, string> = {
   ranked: '排名词（竞品下载站在百度有排名的词，审核为有问题的不给）',
   both: '两种都给（审核能做的在前）',
 }
+export const AGENT_FEED_BUILTIN_SOURCES = ['reviewed', 'ranked'] as const
+export type AgentFeedSource = { id: string; name: string; kind: typeof AGENT_FEED_BUILTIN_SOURCES[number] | 'api'; enabled: boolean }
+
+function builtinSources(words: AgentFeedWords): AgentFeedSource[] {
+  return AGENT_FEED_BUILTIN_SOURCES.map(id => ({ id, name: AGENT_FEED_WORDS_LABELS[id], kind: id, enabled: words === 'both' || words === id }))
+}
+
+function cleanSources(value: unknown, words: AgentFeedWords): AgentFeedSource[] {
+  if (!Array.isArray(value)) return builtinSources(words)
+  const rows: AgentFeedSource[] = []
+  for (const row of value) {
+    if ((row?.id !== 'reviewed' && row?.id !== 'ranked') || rows.some(source => source.id === row.id)) continue
+    const id: 'reviewed' | 'ranked' = row.id
+    rows.push({ id, name: AGENT_FEED_WORDS_LABELS[id], kind: id, enabled: row.enabled === true })
+  }
+  for (const id of AGENT_FEED_BUILTIN_SOURCES) {
+    if (!rows.some(source => source.id === id)) rows.push({ id, name: AGENT_FEED_WORDS_LABELS[id], kind: id, enabled: false })
+  }
+  return rows
+}
+
 export const AGENT_FEED_CATEGORIES = ['游戏', '应用'] as const
 export type AgentFeedCategory = typeof AGENT_FEED_CATEGORIES[number]
 
 export type AgentFeedSettings = {
   words: AgentFeedWords
+  sources: AgentFeedSource[]
   categories: AgentFeedCategory[]
   maxVolume: number | null // 搜索量上限，null 不限
   minLinks: number // 至少几条链接（1～5），不够的词不给
@@ -28,6 +50,7 @@ export type AgentFeedSettings = {
 
 export const AGENT_FEED_DEFAULTS: AgentFeedSettings = {
   words: 'reviewed',
+  sources: builtinSources('reviewed'),
   categories: ['游戏', '应用'],
   maxVolume: null,
   minLinks: 1,
@@ -64,6 +87,7 @@ export function cleanAgentFeedSettings(input: unknown): AgentFeedSettings {
   const articleLinks = typeof o.articleLinks === 'boolean' ? o.articleLinks : d.articleLinks
   return {
     words,
+    sources: cleanSources(o.sources, words),
     categories: categories.length ? categories : d.categories,
     maxVolume: o.maxVolume === null || o.maxVolume === '' ? null : intIn(o.maxVolume, 1, 100_000_000) ?? d.maxVolume,
     minLinks: intIn(o.minLinks, 1, 5) ?? d.minLinks,

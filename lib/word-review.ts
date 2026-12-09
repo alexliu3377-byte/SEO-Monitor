@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto'
 import { pageKey, storedPages } from './agent-ranked-pages'
 import { AGENT_FEED_SETTINGS_KEY, isBlockedHost, parseAgentFeedSettings } from './agent-feed-settings'
+import type { AgentFeedSourceRow } from './agent-feed-sources'
 
 
 // 给奇心 Agent 的词（/api/agent/reviewed-words，奇心 Agent「取词来源」里加成一个 API 接口）。格式就是奇心 Agent 的标准格式：
@@ -8,7 +9,7 @@ import { AGENT_FEED_SETTINGS_KEY, isBlockedHost, parseAgentFeedSettings } from '
 // 链接两种都用（负责人 2026-12-03）：先给排名词的页面（竞品下载站在百度有排名的页，带标题），
 // 再给竞品日收里同一个词的文章页（没有标题）；同一页只给一次，最多 5 条。没有链接的词不给。
 export type WordLink = { url: string; title: string; site: string }
-export type ReviewedWord = { word: string; category: '游戏' | '应用'; subcategory: string | null; volume: number | null; package?: string; links: WordLink[] }
+export type ReviewedWord = { word: string; category: '游戏' | '应用'; subcategory: string | null; volume: number | null; package?: string; packageId?: string; links: WordLink[] }
 
 // blocked：系统首页设置里「不要的站点」，这些站点（含子域名）的链接不给（负责人 2026-12-03：黑名单在内容发布系统这边去）。
 // articleBlocked：「竞品日收（昨日新增）不要的站点」，只去掉文章页里这些站点的链接，排名页照给（负责人 2026-12-07）。
@@ -68,14 +69,38 @@ async function readCandidates(query: Query, count: number) {
   return rows
 }
 
-type VolumeRow = { keyword: string; content_category: string | null; content_subcategory: string | null; volume: number | null; package_name?: string | null }
+type VolumeRow = { keyword: string; content_category: string | null; content_subcategory: string | null; volume: number | null; package_name?: string | null; package_id?: string; source_links?: WordLink[] }
+
+function externalCandidates(payload: unknown): VolumeRow[] {
+  const list = Array.isArray(payload) ? payload : payload && typeof payload === 'object' && 'words' in payload ? payload.words : null
+  if (!Array.isArray(list)) throw new Error('Invalid external word feed')
+  return list.flatMap(row => {
+    const keyword = typeof row?.word === 'string' ? row.word.trim() : ''
+    const category = row?.category
+    if (!keyword || keyword.length > 100 || /[<>]|https?:\/\//i.test(keyword) || (category !== '应用' && category !== '游戏')) return []
+    const sourceLinks: WordLink[] = Array.isArray(row.links) ? mergeWordLinks(
+      row.links.filter((link: unknown) => link && typeof link === 'object'),
+      row.links.filter((link: unknown): link is string => typeof link === 'string')
+    ) : []
+    if (!sourceLinks.length) return []
+    return [{ keyword, content_category: category,
+      content_subcategory: typeof row.subcategory === 'string' ? row.subcategory.trim().slice(0, 40) || null : null,
+      volume: typeof row.volume === 'number' && Number.isFinite(row.volume) && row.volume >= 0 ? row.volume : null,
+      package_name: typeof row.package === 'string' ? row.package.trim().slice(0, 100) || null : undefined,
+      package_id: typeof row.packageId === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(row.packageId) ? row.packageId : undefined,
+      source_links: sourceLinks }]
+  })
+}
 
 // GET /api/agent/reviewed-words（Bearer 密钥，和排名词同一套）：
 //   不带参数：按系统首页「奇心 Agent 取词接口」的设置给词（agent-feed-settings.ts）——词库审核里能做的词、排名词或两种都给，
 //     分类、搜索量上限、至少几条链接、用哪种链接、去掉哪些站点的链接、一次最多几个。
 //   ?words=词1,词2（最多 100 个）：只查这几个词的链接，不管审核状态和分类、搜索量（奇心 Agent 给链接不够的词补链接用）；
 //     用哪种链接、去掉哪些站点照设置。
-export function createReviewedWordsHandler(deps: { getService: () => ReviewedWordsService; getKeys: () => (string | undefined)[] }) {
+export function createReviewedWordsHandler(deps: { getService: () => ReviewedWordsService; getKeys: () => (string | undefined)[]
+  loadSources?: (service: ReviewedWordsService) => Promise<AgentFeedSourceRow[]>
+  readSource?: (source: AgentFeedSourceRow) => Promise<unknown>
+}) {
   return async function GET(request: Request) {
     const expected = deps.getKeys().map(key => (key ?? '').trim()).filter(key => key.length >= 24)
     if (expected.length === 0) return Response.json({ error: '取词密钥尚未配置' }, { status: 503, headers })
@@ -101,41 +126,53 @@ export function createReviewedWordsHandler(deps: { getService: () => ReviewedWor
         rows = words.map(word => known.get(word) ?? { keyword: word, content_category: null, content_subcategory: null, volume: null })
       } else {
         const want = limit * 3
+        const sources = (deps.loadSources ? await deps.loadSources(service) : settings.sources).filter(source => source.enabled)
+        const externalSources = new Map<string, VolumeRow[]>()
+        if (deps.readSource) {
+          const readSource = deps.readSource
+          const apiSources = sources.filter((source): source is AgentFeedSourceRow => source.kind === 'api' && 'endpoint' in source)
+          await Promise.all(apiSources.map(async source => {
+            try { externalSources.set(source.id, externalCandidates(await readSource(source))) }
+            catch { console.warn('Agent word source read failed:', source.id) }
+          }))
+        }
         const candidates = await Promise.all(settings.categories.map(async category => {
           const categoryRows: VolumeRow[] = []
-          const seen = new Set<string>()
-          const take = (list: VolumeRow[]) => {
-            for (const row of list) {
-              if (seen.has(row.keyword)) continue
-              seen.add(row.keyword)
-              categoryRows.push(row)
-            }
-          }
-          if (settings.words !== 'ranked') {
-            let q = service.from('keyword_volume')
-              .select('keyword, content_category, content_subcategory, volume, package_name')
-              .eq('review_status', 'ok')
-              .eq('content_category', category)
-            if (settings.maxVolume != null) q = q.lte('volume', settings.maxVolume)
-            take(await readCandidates(q.order('review_at', { ascending: false, nullsFirst: false }).order('keyword', { ascending: true }), want))
-          }
-          if (settings.words !== 'reviewed') {
-            // 排名词：keyword_rank_pages 里已确认分类的游戏 / 应用词，搜索量高的先；审核为「有问题」的不给。
-            let q = service.from('keyword_rank_pages')
-              .select('keyword, content_category, content_subcategory, volume')
-              .eq('content_category', category)
-            if (settings.maxVolume != null) q = q.lte('volume', settings.maxVolume)
-            const ranked = await readCandidates(q.order('volume', { ascending: false, nullsFirst: false }).order('keyword', { ascending: true }), want)
-            const issue = new Set<string>()
-            for (const group of chunks(chunks(ranked.map(row => row.keyword), BATCH), 8)) {
-              const results = await Promise.all(group.map(batch => service.from('keyword_volume')
-                .select('keyword').in('keyword', batch).eq('review_status', 'issue')))
-              for (const result of results) {
-                if (result.error) throw new Error('keyword_volume')
-                for (const row of (result.data ?? []) as { keyword: string }[]) issue.add(row.keyword)
+          const take = (list: VolumeRow[]) => { categoryRows.push(...list) }
+          for (const source of sources) {
+            if (source.kind === 'reviewed') {
+              let q = service.from('keyword_volume')
+                .select('keyword, content_category, content_subcategory, volume, package_name')
+                .eq('review_status', 'ok')
+                .eq('content_category', category)
+              if (settings.maxVolume != null) q = q.lte('volume', settings.maxVolume)
+              take(await readCandidates(q.order('review_at', { ascending: false, nullsFirst: false }).order('keyword', { ascending: true }), want))
+            } else if (source.kind === 'ranked') {
+              // 排名词：keyword_rank_pages 里已确认分类的游戏 / 应用词，搜索量高的先；审核为「有问题」的不给。
+              let q = service.from('keyword_rank_pages')
+                .select('keyword, content_category, content_subcategory, volume')
+                .eq('content_category', category)
+              if (settings.maxVolume != null) q = q.lte('volume', settings.maxVolume)
+              const ranked = await readCandidates(q.order('volume', { ascending: false, nullsFirst: false }).order('keyword', { ascending: true }), want)
+              const issue = new Set<string>()
+              for (const group of chunks(chunks(ranked.map(row => row.keyword), BATCH), 8)) {
+                const results = await Promise.all(group.map(batch => service.from('keyword_volume')
+                  .select('keyword').in('keyword', batch).eq('review_status', 'issue')))
+                for (const result of results) {
+                  if (result.error) throw new Error('keyword_volume')
+                  for (const row of (result.data ?? []) as { keyword: string }[]) issue.add(row.keyword)
+                }
               }
+              take(ranked.filter(x => !issue.has(x.keyword)))
+            } else {
+              const rows = (externalSources.get(source.id) ?? []).filter(row => row.content_category === category &&
+                (settings.maxVolume == null || (row.volume != null && row.volume <= settings.maxVolume))).slice(0, want)
+              const checks = await Promise.all(chunks(rows.map(row => row.keyword), BATCH).map(batch => service
+                .from('keyword_volume').select('keyword').in('keyword', batch).eq('review_status', 'issue')))
+              if (checks.some(result => result.error)) throw new Error('keyword_volume')
+              const issue = new Set(checks.flatMap(result => (result.data ?? []) as { keyword: string }[]).map(row => row.keyword))
+              take(rows.filter(row => !issue.has(row.keyword)))
             }
-            take(ranked.filter(x => !issue.has(x.keyword)))
           }
           return categoryRows
         }))
@@ -175,10 +212,10 @@ export function createReviewedWordsHandler(deps: { getService: () => ReviewedWor
         for (const row of pending) {
           const category = row.content_category === '游戏' || row.content_category === '应用' ? row.content_category : null
           if (!asked.length && (!category || counts[category] >= limit || seenWords.has(row.keyword))) continue
-          const links = mergeWordLinks(rankPages.get(row.keyword), articles.get(row.keyword) ?? [], 5, settings.blockedSites, settings.articleBlockedSites)
+          const links = mergeWordLinks(row.source_links ?? rankPages.get(row.keyword), row.source_links ? [] : articles.get(row.keyword) ?? [], 5, settings.blockedSites, settings.articleBlockedSites)
           if (!links.length || (!asked.length && links.length < settings.minLinks)) continue
           const packageName = row.package_name ?? packages.get(row.keyword)
-          words.push({ word: row.keyword, ...(packageName ? { package: packageName } : {}), category: (category ?? '') as ReviewedWord['category'], subcategory: row.content_subcategory, volume: row.volume, links })
+          words.push({ word: row.keyword, ...(packageName ? { package: packageName } : {}), ...(row.package_id ? { packageId: row.package_id } : {}), category: (category ?? '') as ReviewedWord['category'], subcategory: row.content_subcategory, volume: row.volume, links })
           if (!asked.length && category) {
             counts[category]++
             seenWords.add(row.keyword)

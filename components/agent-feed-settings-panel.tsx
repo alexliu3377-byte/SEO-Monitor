@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from 'react'
 import {
-  AGENT_FEED_CATEGORIES, AGENT_FEED_DEFAULTS, AGENT_FEED_WORDS, AGENT_FEED_WORDS_LABELS,
-  type AgentFeedCategory, type AgentFeedSettings, type AgentFeedWords,
+  AGENT_FEED_CATEGORIES, AGENT_FEED_DEFAULTS,
+  type AgentFeedCategory, type AgentFeedSettings, type AgentFeedSource,
 } from '@/lib/agent-feed-settings'
 
 // 系统首页「奇心 Agent 取词接口」（负责人 2026-12-03）：奇心 Agent 只认标准格式的接口，给哪些词在这里调。
@@ -43,6 +43,21 @@ export default function AgentFeedSettingsPanel() {
     if (next.length) set({ categories: next })
   }
 
+  function moveSource(index: number, direction: -1 | 1) {
+    if (!s) return
+    const target = index + direction
+    if (target < 0 || target >= s.sources.length) return
+    const sources = [...s.sources]
+    const [source] = sources.splice(index, 1)
+    sources.splice(target, 0, source)
+    set({ sources })
+  }
+
+  function toggleSource(id: AgentFeedSource['id']) {
+    if (!s) return
+    set({ sources: s.sources.map(source => source.id === id ? { ...source, enabled: !source.enabled } : source) })
+  }
+
   async function save() {
     if (!s) return
     setSaving(true); setNote(null)
@@ -75,12 +90,26 @@ export default function AgentFeedSettingsPanel() {
       </div>
 
       <div className="mt-6 grid gap-5 md:grid-cols-2">
-        <label className="block text-sm">
-          <span className="font-medium text-slate-700">给哪些词</span>
-          <select className={`${input} mt-1.5`} value={s.words} onChange={e => set({ words: e.target.value as AgentFeedWords })}>
-            {AGENT_FEED_WORDS.map(w => <option key={w} value={w}>{AGENT_FEED_WORDS_LABELS[w]}</option>)}
-          </select>
-        </label>
+        <div className="md:col-span-2">
+          <h3 className="text-sm font-medium text-slate-700">取词来源</h3>
+          <p className="mt-1 text-xs text-slate-500">在 Supabase 的 agent_word_sources 表新增来源后，刷新此页即可排序或启用。</p>
+          <div className="mt-2 overflow-x-auto rounded-lg border border-slate-200">
+            <table className="w-full min-w-[430px] text-left text-sm text-slate-700" aria-label="取词来源">
+              <thead className="bg-slate-50"><tr><th className="p-3">先后</th><th className="p-3">来源</th><th className="p-3">启用</th><th className="p-3">操作</th></tr></thead>
+              <tbody className="divide-y divide-slate-200">
+                {s.sources.map((source, index) => <tr key={source.id}>
+                  <td className="p-3 tabular-nums">{index + 1}</td>
+                  <td className="p-3">{source.name}{source.kind === 'api' && <span className="ml-2 text-xs text-slate-500">API</span>}</td>
+                  <td className="p-3"><input type="checkbox" aria-label={"启用" + source.name} checked={source.enabled} onChange={() => toggleSource(source.id)} disabled={saving} /></td>
+                  <td className="whitespace-nowrap p-3">
+                    <button type="button" disabled={saving || index === 0} onClick={() => moveSource(index, -1)} aria-label={"上移" + source.name} className="mr-2 text-emerald-700 disabled:text-slate-300">上移</button>
+                    <button type="button" disabled={saving || index === s.sources.length - 1} onClick={() => moveSource(index, 1)} aria-label={"下移" + source.name} className="text-emerald-700 disabled:text-slate-300">下移</button>
+                  </td>
+                </tr>)}
+              </tbody>
+            </table>
+          </div>
+        </div>
         <fieldset className="text-sm">
           <legend className="font-medium text-slate-700">分类</legend>
           <div className="mt-1.5 flex h-9 items-center gap-5">

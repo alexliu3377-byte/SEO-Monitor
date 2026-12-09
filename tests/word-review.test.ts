@@ -3,6 +3,7 @@ import test from 'node:test'
 import { createReviewedWordsHandler, mergeWordLinks, type ReviewedWordsService } from '../lib/word-review'
 import { allowsServiceAuthPath } from '../lib/service-api-access'
 import { cleanAgentFeedSettings, AGENT_FEED_DEFAULTS } from '../lib/agent-feed-settings'
+import { externalFeedUrl, publicFeedSource, type AgentFeedSourceRow } from '../lib/agent-feed-sources'
 
 const KEY = 'k'.repeat(32)
 type Call = { table: string; filters: [string, unknown][] }
@@ -197,4 +198,64 @@ test('each enabled category retains its own quota after link filtering', async (
   const { words, total } = await response.json()
   assert.equal(total, 6)
   assert.deepEqual(words.map((row: { word: string }) => row.word), ['游戏2', '应用2', '游戏3', '应用3', '游戏4', '应用4'])
+})
+
+test('configured source order sets priority and a disabled source is omitted', async () => {
+  const reviewed = { keyword: '人工审核词', content_category: '游戏', review_status: 'ok', volume: 100 }
+  const ranked = { keyword: '排名词', content_category: '游戏', volume: 100 }
+  const pages = [reviewed, ranked].map(row => ({ ...row, pages: [{ url: 'https://example.test/game' }] }))
+  const read = async (sources: { id: string; enabled: boolean }[]) => {
+    const { service } = database({
+      app_settings: [{ key: 'agent_word_feed', value: { words: 'both', limit: 1, sources } }],
+      keyword_volume: [reviewed],
+      keyword_rank_pages: [pages[1], pages[0]],
+    })
+    const handler = createReviewedWordsHandler({ getService: () => service, getKeys: () => [KEY] })
+    const response = await get(handler, '/api/agent/reviewed-words')
+    assert.equal(response.status, 200)
+    const { words } = await response.json()
+    return words.map((row: { word: string }) => row.word)
+  }
+  assert.deepEqual(await read([{ id: 'ranked', enabled: true }, { id: 'reviewed', enabled: true }]), ['排名词'])
+  assert.deepEqual(await read([{ id: 'ranked', enabled: false }, { id: 'reviewed', enabled: true }]), ['人工审核词'])
+  assert.deepEqual(await read([]), [])
+})
+
+test('registry APIs take effect in database order while disabled and failed sources are skipped', async () => {
+  const api = (id: string, enabled = true): AgentFeedSourceRow => ({
+    id, kind: 'api', name: id, enabled, endpoint: 'https://supplier.example/words', bearer_env: 'AGENT_SOURCE_TEST',
+  })
+  const { service } = database({
+    app_settings: [{ key: 'agent_word_feed', value: { limit: 2, maxVolume: 1000, blockedSites: ['blocked.example'] } }],
+    keyword_volume: [{ keyword: '已标问题', review_status: 'issue' }],
+  })
+  const calls: string[] = []
+  const handler = createReviewedWordsHandler({
+    getService: () => service, getKeys: () => [KEY],
+    loadSources: async () => [api('disabled', false), api('outage'), api('preferred'), api('secondary')],
+    readSource: async source => {
+      calls.push(source.id)
+      if (source.id === 'outage') throw new Error('offline')
+      const word = (keyword: string, site = source.id + '.example', volume = 10) =>
+        ({ word: keyword, category: '游戏', volume, links: ['https://' + site + '/game'] })
+      return source.id === 'preferred'
+        ? { words: [word('同一个词'), word('已标问题'), word('超限', undefined, 1001), word('仅黑名单', 'blocked.example')] }
+        : { words: [word('同一个词'), word('补足配额')] }
+    },
+  })
+  const response = await get(handler, '/api/agent/reviewed-words')
+  assert.equal(response.status, 200)
+  const { words } = await response.json()
+  assert.deepEqual(calls, ['outage', 'preferred', 'secondary'])
+  assert.deepEqual(words.map((row: { word: string; links: { url: string }[] }) => [row.word, row.links[0].url]),
+    [['同一个词', 'https://preferred.example/game'], ['补足配额', 'https://secondary.example/game']])
+  assert.deepEqual(Object.keys(publicFeedSource(api('test'))), ['id', 'name', 'kind', 'enabled'])
+})
+
+test('external feed endpoints reject HTTP, literal IPs, URL credentials and alternate ports', () => {
+  assert.equal(externalFeedUrl('https://supplier.example/words').hostname, 'supplier.example')
+  for (const url of ['http://supplier.example/words', 'https://127.0.0.1/', 'https://[::1]/',
+    'https://user:password@supplier.example/', 'https://supplier.example:8443/']) {
+    assert.throws(() => externalFeedUrl(url))
+  }
 })
