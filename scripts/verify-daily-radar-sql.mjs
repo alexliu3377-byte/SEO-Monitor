@@ -292,6 +292,8 @@ try {
   assert.deepEqual((await rebuildScopes()).map(normalizeCross),originalPayloads.map(normalizeCross))
   await db.exec(await readFile(new URL('../supabase/migrations/20261215021225_batch_keyword_signal_rollup.sql',import.meta.url),'utf8'))
   assert.deepEqual((await rebuildScopes()).map(normalizeCross),originalPayloads.map(normalizeCross))
+  await db.exec(await readFile(new URL('../supabase/migrations/20261215022034_bound_daily_radar_word_families.sql',import.meta.url),'utf8'))
+  assert.deepEqual((await rebuildScopes()).map(normalizeCross),originalPayloads.map(normalizeCross))
   assert.equal((await db.query("select has_function_privilege('authenticated','public.refresh_daily_radar_cache(date,text,text[],text[])','execute') as allowed")).rows[0].allowed,false)
   // Upgrade the existing function, preserving its ACL and pagination semantics.
   await db.exec(await readFile(new URL('../supabase/migrations/20261019_radar_yesterday_all.sql', import.meta.url),'utf8'))
