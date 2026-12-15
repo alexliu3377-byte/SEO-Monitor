@@ -19,19 +19,29 @@ export async function refreshDailyRadarCaches(db: any, options: { days?: number;
     const scope = radarScope(group.rank_domains ?? [], group.new_domains ?? [])
     scopes.set(scope.key, scope)
   }
-  const dates = options.date ? [options.date] : radarDates().slice(0, Math.min(7, Math.max(1, options.days ?? 7))).reverse()
+  // These snapshots are independent; the latest data should be available
+  // even if an older date cannot be rebuilt.
+  const dates = options.date ? [options.date] : radarDates().slice(0, Math.min(7, Math.max(1, options.days ?? 7)))
+  if (dates.some(date => !validRadarDate(date))) throw new Error('Daily cache date is outside retention')
   const results = []
+  const failed: string[] = []
   for (const date of dates) {
-    if (!validRadarDate(date)) throw new Error('Daily cache date is outside retention')
     for (const scope of scopes.values()) {
       const { data, error } = await db.rpc('refresh_daily_radar_cache', {
         p_date: date, p_scope: scope.key, p_rank_domains: scope.rankDomains, p_new_domains: scope.newDomains,
       })
-      if (error) throw new Error(`Daily radar ${date} ${scope.key.slice(0, 12)}: ${error.message}`)
+      if (error) {
+        const message = `Daily radar ${date} ${scope.key.slice(0, 12)}: ${error.message}`
+        failed.push(message)
+        console.error(message)
+        continue
+      }
       results.push(data)
       console.log(JSON.stringify({ dailyRadar: true, date, scope: scope.key, ...data }))
     }
   }
+  // Keep partial successes, and let the workflow report a failed batch.
+  if (failed.length) throw new Error(`Daily radar refreshed ${results.length} snapshot(s); ${failed.length} failed. ${failed.join(' | ')}`)
   const cleanup = await db.rpc('prune_daily_radar_cache')
   if (cleanup.error) throw cleanup.error
   return { dates: dates.length, scopes: scopes.size, refreshed: results.length, removed: cleanup.data }

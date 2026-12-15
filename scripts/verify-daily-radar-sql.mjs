@@ -264,6 +264,31 @@ try {
   assert.equal(noBaseline.netChange,null) // unknown baseline is not zero
   assert.equal((await db.query("select has_function_privilege('authenticated','public.refresh_daily_radar_cache(date,text,text[],text[])','execute') as allowed")).rows[0].allowed,false)
   await assert.rejects(build('2099-01-01'),/Invalid daily radar/)
+  // A dated variant must still include historical siblings under the oldest known prefix.
+  await db.query(`insert into raw_keywords(site_id,keyword,content_date) values
+    ($1,'飞车',$3::date-10),($1,'飞车版',$3::date-9),($1,'飞车版本',$3::date),
+    ($2,'飞车社区',$3::date-1),($2,'历史游戏',$3::date-4),($2,'历史游戏版',$3::date-3),
+    ($1,'共享同名',$3::date),($2,'共享同名',$3::date)`,[site,site2,date])
+  const getPayload=async scope=>(await db.query(
+    'select payload from radar_daily_cache where data_date=$1 and scope_key=$2',[date,scope])).rows[0].payload
+  const rebuildScopes=async()=>{
+    await build(date)
+    await db.query("select refresh_daily_radar_cache($1,'scoped',array['a.com'],array['a.com'])",[date])
+    return Promise.all(['global','scoped'].map(getPayload))
+  }
+  const originalPayloads=await rebuildScopes()
+  assert.deepEqual(originalPayloads[0].wordLib.find(row=>row.keyword==='飞车'),{
+    keyword:'飞车',long_tail_count:4,site_count:2,sites:['a.com','b.com'],last_date:date,
+  })
+  assert.equal(originalPayloads[1].wordLib.find(row=>row.keyword==='飞车').long_tail_count,3)
+  assert.ok(originalPayloads[0].wordLib.every(row=>!['历史游戏','共享同名'].includes(row.keyword)))
+  await db.exec(await readFile(new URL('../supabase/migrations/20261215020340_optimize_daily_radar_cache.sql',import.meta.url),'utf8'))
+  const normalizeCross=({cross,...payload})=>({
+    ...payload,
+    cross:cross.map(row=>({...row,sites:row.sites.toSorted()})).toSorted((a,b)=>a.keyword.localeCompare(b.keyword)),
+  })
+  assert.deepEqual((await rebuildScopes()).map(normalizeCross),originalPayloads.map(normalizeCross))
+  assert.equal((await db.query("select has_function_privilege('authenticated','public.refresh_daily_radar_cache(date,text,text[],text[])','execute') as allowed")).rows[0].allowed,false)
   // Upgrade the existing function, preserving its ACL and pagination semantics.
   await db.exec(await readFile(new URL('../supabase/migrations/20261019_radar_yesterday_all.sql', import.meta.url),'utf8'))
   for (const tab of ['cross','wordLib']) {

@@ -68,8 +68,25 @@ test('backfill builds every date and distinct group scope once, then prunes only
   const result = await refreshDailyRadarCaches(db,{days:7})
   assert.deepEqual(result,{dates:7,scopes:2,refreshed:14,removed:2})
   assert.equal(calls.at(-1)?.name,'prune_daily_radar_cache')
-  assert.deepEqual([...new Set(calls.slice(0,-1).map(c=>c.args?.p_date))],radarDates().reverse())
+  assert.deepEqual([...new Set(calls.slice(0,-1).map(c=>c.args?.p_date))],radarDates())
   assert.equal(radarScope(['B.COM'],['a.com']).key,radarScope(['b.com'],['a.com']).key)
+})
+
+test('daily radar backfill continues after one date times out and reports partial failure', async () => {
+  const attempted: string[] = []
+  const dates = radarDates().slice(0, 3)
+  const db = {
+    from: () => ({ select: async () => ({ data: [], error: null }) }),
+    rpc: async (name: string, args: { p_date: string }) => {
+      assert.equal(name, 'refresh_daily_radar_cache')
+      attempted.push(args.p_date)
+      return args.p_date === dates[1]
+        ? { data: null, error: { code: '57014', message: 'statement timeout' } }
+        : { data: { counts: {} }, error: null }
+    },
+  }
+  await assert.rejects(refreshDailyRadarCaches(db, { days: 3 }), /refreshed 2 snapshot\(s\); 1 failed/)
+  assert.deepEqual(attempted, dates)
 })
 
 test('page GET reads a bounded cache page and never rebuilds it inside Vercel', () => {
