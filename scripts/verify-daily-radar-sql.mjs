@@ -324,6 +324,7 @@ try {
   assert.equal((await db.query("select get_daily_radar_page(null,'today-only','cross') as result")).rows[0].result.cacheReady,false)
   await db.exec(await readFile(new URL('../supabase/migrations/20261023_radar_rank_badge_order.sql', import.meta.url),'utf8'))
   await db.exec(await readFile(new URL('../supabase/migrations/20261026_radar_narrow_materialization.sql', import.meta.url),'utf8'))
+  await db.exec(await readFile(new URL('../supabase/migrations/20261215025951_daily_radar_page_read_budget.sql',import.meta.url),'utf8'))
   // Same-date updates/older dates deliberately have larger metrics. They must
   // not outrank a newer day or a new badge, even with an explicit metric sort.
   const rankingRows=(tab,day)=>[
