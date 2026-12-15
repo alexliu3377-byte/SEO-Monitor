@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { activityStart, activityEnd, type SiteLogStatus } from './activity-log'
+import { fetchAllRows } from './supabase-paginate'
 
 type StartOptions = Parameters<typeof activityStart>[1]
 type EndOptions = Parameters<typeof activityEnd>[2]
@@ -57,6 +58,17 @@ export async function replaceCollectedRankRows(sb: SupabaseClient, siteId: strin
   return result.data as number
 }
 
+export async function refreshKeywordSignalRollup(sb: SupabaseClient, date: string, siteIds?: string[]) {
+  const ids = siteIds ?? (await fetchAllRows<{ id: string }>((from, to) =>
+    sb.from('sites').select('id').order('id').range(from, to))).map(site => site.id)
+  const batchSize = 4
+  for (let from = 0; from < ids.length; from += batchSize) {
+    checkDatabaseResult(await sb.rpc('refresh_keyword_signal_rollup_batch', {
+      p_date: date, p_site_ids: ids.slice(from, from + batchSize),
+    }), `keyword signal rollup ${date}, sites ${from + 1}–${Math.min(from + batchSize, ids.length)}`)
+  }
+}
+
 type Activity = { id: string; group_index: number | null; total_groups: number | null; status: string; completed_at: string | null }
 export function hasCompletedCrawlGroups(activities: Activity[], totalGroups: number): boolean {
   // Rows are newest-first. Retries using the original full matrix supersede
@@ -104,7 +116,7 @@ export async function finalizeCrawlStep(sb: SupabaseClient, options: {
     ? checkDatabaseResult(await siteQuery, 'read crawl site results').data || [] : []
   const unresolved = unresolvedCrawlSites(siteResults)
   if (options.step === 'rank' || options.step === 'rank-title') {
-    checkDatabaseResult(await sb.rpc('refresh_keyword_signal_rollup', { p_date: options.date }), 'final keyword signal rollup')
+    await refreshKeywordSignalRollup(sb, options.date)
   }
   const summary = { step: options.step, data_date: options.date, run_id: runId,
     processing_complete: true, complete: unresolved.length === 0, unresolved, completed_at: new Date().toISOString() }

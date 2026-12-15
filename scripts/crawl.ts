@@ -11,7 +11,7 @@ import {
   type BaiduIndexFailReason,
 } from '../lib/crawler'
 import { createAizhanHttpSession, fetchRankChangesViaHttp } from '../lib/crawler-aizhan-http'
-import { startCrawlActivity as activityStart, finishCrawlActivity as activityEnd, writeCrawlSiteLog as siteLog, finalizeCrawlStep, checkCrawlDependencies, replaceCollectedRankRows, claimCrawlDerivation, finishCrawlDerivation, DAILY_CRAWL_DEPENDENCIES } from '../lib/crawl-reliability'
+import { startCrawlActivity as activityStart, finishCrawlActivity as activityEnd, writeCrawlSiteLog as siteLog, finalizeCrawlStep, checkCrawlDependencies, replaceCollectedRankRows, refreshKeywordSignalRollup, claimCrawlDerivation, finishCrawlDerivation, DAILY_CRAWL_DEPENDENCIES } from '../lib/crawl-reliability'
 import { upsertKeywordVolumeWithChange } from '../lib/keyword-volume'
 import { updateKeywordVolumeTrends } from '../lib/keyword-trend-update'
 import { fetchAllRows } from '../lib/supabase-paginate'
@@ -1260,7 +1260,7 @@ async function main() {
     // Standalone/onboarding is one complete collection, not a shard. Workflow
     // matrices explicitly defer this to their finalizer (even one-shard runs).
     if (totalGroups === 1 && process.env.DEFER_CRAWL_ROLLUP !== 'true') {
-      sbCheck(await supabase.rpc('refresh_keyword_signal_rollup', { p_date: today }), 'standalone keyword signal rollup')
+      await refreshKeywordSignalRollup(supabase, today, sites.filter(site => site.has_rank_data).map(site => site.id))
     }
   }
   if (step === 'index-pages') {

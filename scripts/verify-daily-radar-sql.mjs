@@ -12,9 +12,11 @@ try {
     create table member_rec_dismissals(group_id uuid,user_id uuid,keyword text,dismissed_at timestamptz);
     create table raw_keywords(site_id uuid,keyword text,content_date date,discovered_at timestamptz default now());
     create table rank_changes(site_id uuid,keyword text,stat_date date,type text,volume int);
-    create table site_keyword_ranks(site_id uuid,keyword text,stat_date date,type text,volume int,platform text,rank_position int);
+    create table site_keyword_ranks(site_id uuid,keyword text,stat_date date,type text,volume int,platform text,
+      rank_position int,url text,title text,prev_rank int);
     create table keyword_signal_rollup(site_id uuid,keyword text,type text,recent_dates date[],last_seen date,
-      latest_rank_position int,latest_prev_rank int,max_volume int,latest_url text,latest_title text,primary key(site_id,keyword,type));
+      latest_rank_position int,latest_prev_rank int,max_volume int,latest_url text,latest_title text,
+      first_seen date,source text,primary key(site_id,keyword,type));
     create table keyword_volume(keyword text primary key,volume bigint,baseline_volume bigint,baseline_date date,
       stat_date date,last_volume_increase_date date,net_volume_change bigint generated always as(volume-baseline_volume) stored);
     create table member_claimed_keywords(id uuid primary key default gen_random_uuid(),group_id uuid,user_id uuid,claimed_date date,
@@ -288,6 +290,8 @@ try {
     cross:cross.map(row=>({...row,sites:row.sites.toSorted()})).toSorted((a,b)=>a.keyword.localeCompare(b.keyword)),
   })
   assert.deepEqual((await rebuildScopes()).map(normalizeCross),originalPayloads.map(normalizeCross))
+  await db.exec(await readFile(new URL('../supabase/migrations/20261215021225_batch_keyword_signal_rollup.sql',import.meta.url),'utf8'))
+  assert.deepEqual((await rebuildScopes()).map(normalizeCross),originalPayloads.map(normalizeCross))
   assert.equal((await db.query("select has_function_privilege('authenticated','public.refresh_daily_radar_cache(date,text,text[],text[])','execute') as allowed")).rows[0].allowed,false)
   // Upgrade the existing function, preserving its ACL and pagination semantics.
   await db.exec(await readFile(new URL('../supabase/migrations/20261019_radar_yesterday_all.sql', import.meta.url),'utf8'))
@@ -366,6 +370,32 @@ try {
     assert.equal((await db.query(`select has_function_privilege($1,
       'public.get_daily_radar_page(date,text,text,uuid,integer,integer,text,text,integer,integer,text,text,text)','execute') as allowed`,[role])).rows[0].allowed,false)
   }
+  await db.query(`insert into site_keyword_ranks(site_id,keyword,stat_date,type,platform,volume,rank_position,url,title)
+    values($1,'汇总测词',$3,'rankup','mobile',50,2,'https://a.com/latest','今天'),
+      ($1,'汇总测词',$3::date-1,'rankup','mobile',100,7,'https://a.com/older','昨天'),
+      ($2,'汇总测词',$3,'rankup','mobile',10,1,'https://b.com/latest','乙站'),
+      ($1,'电脑词',$3,'rankup','pc',60,1,null,null)`,[site,site2,date])
+  const batch=async day=>db.query('select refresh_keyword_signal_rollup_batch($1,array[$2::uuid])',[day,site])
+  const readRank=async()=>(await db.query(`select xmin::text as revision,to_jsonb(r) as row
+    from keyword_signal_rollup r where keyword='汇总测词' and site_id=$1`,[site])).rows[0]
+  await batch(date)
+  const beforeHistorical=await readRank()
+  await batch(date)
+  assert.deepEqual(await readRank(),beforeHistorical)
+  const previousDate=(await db.query('select ($1::date-1)::text as day',[date])).rows[0].day
+  await batch(previousDate)
+  const afterHistorical=await readRank()
+  assert.deepEqual(afterHistorical.row.recent_dates,[previousDate,date])
+  assert.equal(afterHistorical.row.first_seen,previousDate)
+  assert.equal(afterHistorical.row.last_seen,date)
+  assert.equal(afterHistorical.row.latest_title,'今天')
+  assert.equal(afterHistorical.row.latest_url,'https://a.com/latest')
+  assert.equal(afterHistorical.row.latest_rank_position,2)
+  assert.equal(afterHistorical.row.max_volume,100)
+  assert.equal((await db.query(`select count(*)::int as n from keyword_signal_rollup
+    where keyword='电脑词' or (keyword='汇总测词' and site_id=$1)`,[site2])).rows[0].n,0)
+  assert.equal((await db.query(`select has_function_privilege('authenticated',
+    'public.refresh_keyword_signal_rollup_batch(date,uuid[])','execute') as allowed`)).rows[0].allowed,false)
   console.log(JSON.stringify({dailyRadarSql:true,yesterdayAllExcludesToday:true,todayAllIncludesToday:true,datesIndependent:true,pagination:true,consecutive:true,urlIdentity:true,
     liveCompletionFiltering:true,legacyKeywordGuardReproduced:true,legacyKeywordGuardRetired:true,existingTasksPreserved:true,
     groupedCandidates:30000,allSevenDates:true,dateThenBadgeOrder:true,rankingDateBadgeBeforeMetrics:true,dateThenVolumeOrder:true,combinedBadgeAndSearch:true,completionOriginalAndFinal:true,completionDateBoundary:true,

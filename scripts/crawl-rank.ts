@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { createAizhanHttpSession, fetchRankupWithTitleViaHttp, fetchRankdownWithTitleViaHttp } from '../lib/crawler-aizhan-http'
-import { startCrawlActivity as activityStart, finishCrawlActivity as activityEnd, writeCrawlSiteLog as siteLog, checkDatabaseResult as sbCheck, replaceCollectedRankRows } from '../lib/crawl-reliability'
+import { startCrawlActivity as activityStart, finishCrawlActivity as activityEnd, writeCrawlSiteLog as siteLog, checkDatabaseResult as sbCheck, replaceCollectedRankRows, refreshKeywordSignalRollup } from '../lib/crawl-reliability'
 import { upsertKeywordVolumeWithChange } from '../lib/keyword-volume'
 import { updateKeywordVolumeTrends } from '../lib/keyword-trend-update'
 
@@ -401,7 +401,7 @@ async function main() {
 
   // One workflow finalizer runs the rollup after all shards and retries.
   if (totalGroups === 1 && process.env.DEFER_CRAWL_ROLLUP !== 'true') {
-    sbCheck(await supabase.rpc('refresh_keyword_signal_rollup', { p_date: today }), 'standalone keyword signal rollup')
+    await refreshKeywordSignalRollup(supabase, today, sites.map(site => site.id))
   }
 
   // End activity log

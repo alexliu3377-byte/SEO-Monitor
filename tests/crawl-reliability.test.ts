@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { hasCompletedCrawlGroups, unresolvedCrawlSites, replaceCollectedRankRows, checkCrawlDependencies, finalizeCrawlStep, writeCrawlSiteLog, claimCrawlDerivation, finishCrawlDerivation } from '../lib/crawl-reliability'
+import { hasCompletedCrawlGroups, unresolvedCrawlSites, replaceCollectedRankRows, refreshKeywordSignalRollup, checkCrawlDependencies, finalizeCrawlStep, writeCrawlSiteLog, claimCrawlDerivation, finishCrawlDerivation } from '../lib/crawl-reliability'
 
 const activity = (group: number, status = 'done', completed = true, total = 2) => ({
   id: `a${group}`, group_index: group, total_groups: total, status,
@@ -33,7 +33,7 @@ test('an empty result never invokes replacement; a DB failure does not fall back
 
 function resultQuery(result: unknown) {
   const query: Record<string, unknown> = {}
-  for (const name of ['select', 'eq', 'in', 'order', 'maybeSingle']) query[name] = () => query
+  for (const name of ['select', 'eq', 'in', 'order', 'range', 'maybeSingle']) query[name] = () => query
   query.then = (resolve: (value: unknown) => unknown) => Promise.resolve(result).then(resolve)
   return query
 }
@@ -58,6 +58,7 @@ test('rollup RPC error prevents a completion marker from being published', async
     from: (table: string) => {
       if (table === 'activity_log') return resultQuery({ data: [activity(0, 'done', true, 1)], error: null })
       if (table === 'activity_site_log') return resultQuery({ data: [{ domain: 'a.com', status: 'ok' }], error: null })
+      if (table === 'sites') return resultQuery({ data: [{ id: 'site-a' }], error: null })
       writes++
       throw new Error('completion write should not occur')
     },
@@ -70,6 +71,19 @@ test('rollup RPC error prevents a completion marker from being published', async
     if (original === undefined) delete process.env.GITHUB_RUN_ID
     else process.env.GITHUB_RUN_ID = original
   }
+})
+
+test('ranking finalization processes site batches sequentially and stops on a failed batch', async () => {
+  const calls: string[][] = []
+  const sb = { rpc: async (name: string, args: { p_date: string; p_site_ids: string[] }) => {
+    assert.equal(name, 'refresh_keyword_signal_rollup_batch')
+    assert.equal(args.p_date, '2026-10-13')
+    calls.push(args.p_site_ids)
+    return { error: calls.length === 2 ? { message: 'rollup timed out' } : null }
+  } } as unknown as SupabaseClient
+  await assert.rejects(refreshKeywordSignalRollup(sb, '2026-10-13',
+    ['a','b','c','d','e','f','g','h','i']), /sites 5–8.*rollup timed out/)
+  assert.deepEqual(calls, [['a','b','c','d'], ['e','f','g','h']])
 })
 
 test('monthly service route reaches its handler without exposing unrelated chart routes', async () => {
