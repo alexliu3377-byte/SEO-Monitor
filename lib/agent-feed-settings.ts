@@ -45,7 +45,7 @@ export type AgentFeedSettings = {
   blockedSites: string[] // 这些站点的链接不给（填域名，子域名也算）
   // 竞品日收（昨日新增）的文章页里不要的站点（负责人 2026-12-07：怕某个站被 K，不用它的资料）；只管文章页，排名页不受影响。
   articleBlockedSites: string[]
-  limit: number // 每类一次最多给几个词（1～1000）
+  limit: number // 每类一次最多给几个词：任意正整数，默认 1000，上限由管理员配置、不夹死（负责人 2026-12-23）
 }
 
 export const AGENT_FEED_DEFAULTS: AgentFeedSettings = {
@@ -64,6 +64,11 @@ export const AGENT_FEED_DEFAULTS: AgentFeedSettings = {
 const intIn = (value: unknown, min: number, max: number): number | null => {
   const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN
   return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.floor(n))) : null
+}
+// 正整数，不夹上限（给「每类上限」用：管理员配多少就是多少；取词接口靠分页读候选保护数据库）。
+const posInt = (value: unknown): number | null => {
+  const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN
+  return Number.isFinite(n) ? Math.max(1, Math.floor(n)) : null
 }
 
 // 站点写法放宽：https://www.a.com/x、www.a.com、a.com 都认成 a.com。
@@ -96,7 +101,7 @@ export function cleanAgentFeedSettings(input: unknown): AgentFeedSettings {
     articleLinks: articleLinks || !rankLinks,
     blockedSites: hosts(o.blockedSites),
     articleBlockedSites: hosts(o.articleBlockedSites),
-    limit: intIn(o.limit, 1, 1000) ?? d.limit,
+    limit: posInt(o.limit) ?? d.limit,
   }
 }
 
