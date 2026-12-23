@@ -143,7 +143,7 @@ export default function AgentFeedSettingsPanel() {
             </label>
             <label className={field}>
               每类单次上限
-              <input className={input + ' mt-2'} type="number" min={1} max={1000} value={s.limit} onChange={e => set({ limit: Number(e.target.value) || 1000 })} disabled={saving} />
+              <input className={input + ' mt-2'} type="number" min={1} step={1} value={s.limit} onChange={e => set({ limit: Number(e.target.value) || 1000 })} disabled={saving} />
             </label>
           </div>
         </section>
