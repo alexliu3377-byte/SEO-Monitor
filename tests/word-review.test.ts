@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createReviewedWordsHandler, mergeWordLinks, type ReviewedWordsService } from '../lib/word-review'
+import { createReviewedWordsHandler, inShard, mergeWordLinks, parseShard, type ReviewedWordsService } from '../lib/word-review'
 import { allowsServiceAuthPath } from '../lib/service-api-access'
 import { cleanAgentFeedSettings, AGENT_FEED_DEFAULTS } from '../lib/agent-feed-settings'
 import { externalFeedUrl, publicFeedSource, type AgentFeedSourceRow } from '../lib/agent-feed-sources'
@@ -258,4 +258,43 @@ test('external feed endpoints reject HTTP, literal IPs, URL credentials and alte
     'https://user:password@supplier.example/', 'https://supplier.example:8443/']) {
     assert.throws(() => externalFeedUrl(url))
   }
+})
+
+const shardTables = (n: number) => {
+  const words = Array.from({ length: n }, (_, i) => `词${i}`)
+  return {
+    keyword_volume: words.map((keyword, i) => ({ keyword, content_category: i % 2 ? '应用' : '游戏', content_subcategory: null, volume: 10, review_status: 'ok' })),
+    keyword_rank_pages: words.map(keyword => ({ keyword, pages: [{ url: `https://a.com/${encodeURIComponent(keyword)}`, title: '页', site: 'a.com' }] })),
+  }
+}
+const wordsOf = async (r: Response) => ((await r.json()) as { words: { word: string }[] }).words.map(w => w.word)
+
+test('[S1] 分片：两份合起来正好是全部、互不重复、大致各一半；不带参数和以前一样', async () => {
+  const handler = createReviewedWordsHandler({ getService: () => database(shardTables(400)).service, getKeys: () => [KEY] })
+  const all = await wordsOf(await get(handler, '/api/agent/reviewed-words'))
+  const [a, b] = await Promise.all(['0/2', '1/2'].map(async s => wordsOf(await get(handler, `/api/agent/reviewed-words?shard=${s}`))))
+  assert.equal(all.length, 400)
+  assert.deepEqual([...a, ...b].sort(), [...all].sort())
+  assert.equal(a.filter(w => b.includes(w)).length, 0)
+  assert.ok(a.length > 160 && b.length > 160, `${a.length}/${b.length}`)
+  assert.deepEqual(await wordsOf(await get(handler, '/api/agent/reviewed-words?shard=0/1')), all)
+})
+
+test('[S2] 分片后每类上限照样取得满，会接着往后读', async () => {
+  const tables = { ...shardTables(4000), app_settings: [{ key: 'agent_word_feed', value: cleanAgentFeedSettings({ ...AGENT_FEED_DEFAULTS, limit: 500 }) }] }
+  const handler = createReviewedWordsHandler({ getService: () => database(tables).service, getKeys: () => [KEY] })
+  const lists = await Promise.all(['0/2', '1/2'].map(async s => wordsOf(await get(handler, `/api/agent/reviewed-words?shard=${s}`))))
+  assert.deepEqual(lists.map(l => l.length), [1000, 1000])
+  assert.equal(new Set(lists.flat()).size, 2000)
+})
+
+test('[S3] 同一个词的不同写法归同一份；参数写错返回 400，不当成没带；补链接不看分片', async () => {
+  for (const [x, y] of [['Foo Bar', 'foobar'], ['王者荣耀：国际版', '王者荣耀 国际版'], ['ＡＢＣ', 'abc']])
+    assert.equal(inShard(x, { index: 0, count: 2 }), inShard(y, { index: 0, count: 2 }))
+  assert.equal(parseShard(null), null)
+  const handler = createReviewedWordsHandler({ getService: () => database(shardTables(20)).service, getKeys: () => [KEY] })
+  for (const bad of ['', '2/2', '0/0', '1/9', '0', 'a/2', '0/2/1', '-1/2'])
+    assert.equal((await get(handler, `/api/agent/reviewed-words?shard=${bad}`)).status, 400, bad)
+  for (const s of ['0/2', '1/2'])
+    assert.equal((await wordsOf(await get(handler, `/api/agent/reviewed-words?shard=${s}&words=${encodeURIComponent('词1,词2,词3')}`))).length, 3)
 })

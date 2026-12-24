@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto'
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { pageKey, storedPages } from './agent-ranked-pages'
 import { AGENT_FEED_SETTINGS_KEY, isBlockedHost, parseAgentFeedSettings } from './agent-feed-settings'
 import type { AgentFeedSourceRow } from './agent-feed-sources'
@@ -55,18 +55,38 @@ function chunks<T>(list: T[], size: number): T[][] {
   return out
 }
 
-async function readCandidates(query: Query, count: number) {
+// 分片（负责人 2026-12-24）：几台独立的奇心 Agent 服务端共用这个接口时，各取一份，互不重复。?shard=0/2 是两份里的第一份。
+// 按词算，和时间、排序、设置无关：同一个词永远归同一份。同词的写法差别（大小写、全半角、空格、标点）和奇心 Agent 的
+// wordKey 一致，不会因为写法不同分到两份。没带参数返回 null（照旧全给）；写错了抛错，不能当成没带，免得两台又拿到同一批。
+export const SHARD_MAX = 8
+export type Shard = { index: number; count: number }
+export function parseShard(raw: string | null): Shard | null {
+  if (raw === null) return null
+  const m = /^(\d)\/(\d)$/.exec(raw.trim())
+  const index = Number(m?.[1]), count = Number(m?.[2])
+  if (!m || count < 1 || count > SHARD_MAX || index >= count) throw new RangeError('shard')
+  return { index, count }
+}
+export function inShard(word: string, shard: Shard | null): boolean {
+  if (!shard) return true
+  const key = word.normalize('NFKC').toLowerCase().replace(/[\s·・\-_—:：,，.。!！?？'"“”‘’()（）【】《》]/g, '')
+  return createHash('sha256').update(key).digest().readUInt32BE(0) % shard.count === shard.index
+}
+
+// 分片时一页里只有一部分是自己的：接着往后读，直到凑够 count 个或没有了（最多多读「份数」倍）。
+async function readCandidates(query: Query, count: number, shard: Shard | null = null) {
   const rows: VolumeRow[] = []
   const pageSize = 1000
-  for (let from = 0; from < count; from += pageSize) {
-    const size = Math.min(pageSize, count - from)
+  const total = count * (shard?.count ?? 1)
+  for (let from = 0; from < total && rows.length < count; from += pageSize) {
+    const size = Math.min(pageSize, total - from)
     const result = await query.range(from, from + size - 1)
     if (result.error) throw new Error('word_candidates')
     const page = (result.data ?? []) as VolumeRow[]
-    rows.push(...page)
+    rows.push(...page.filter(row => inShard(row.keyword, shard)))
     if (page.length < size) break
   }
-  return rows
+  return rows.slice(0, count)
 }
 
 type VolumeRow = { keyword: string; content_category: string | null; content_subcategory: string | null; volume: number | null; package_name?: string | null; package_id?: string; source_links?: WordLink[] }
@@ -96,7 +116,8 @@ function externalCandidates(payload: unknown): VolumeRow[] {
 //   不带参数：按系统首页「奇心 Agent 取词接口」的设置给词（agent-feed-settings.ts）——词库审核里能做的词、排名词或两种都给，
 //     分类、搜索量上限、至少几条链接、用哪种链接、去掉哪些站点的链接、一次最多几个。
 //   ?words=词1,词2（最多 100 个）：只查这几个词的链接，不管审核状态和分类、搜索量（奇心 Agent 给链接不够的词补链接用）；
-//     用哪种链接、去掉哪些站点照设置。
+//     用哪种链接、去掉哪些站点照设置。不看 shard：已经在词库里的词都要能补。
+//   ?shard=0/2：几台独立服务端分开取词，只给这一份（见 parseShard）；一次最多几个按每份算。写错返回 400。
 export function createReviewedWordsHandler(deps: { getService: () => ReviewedWordsService; getKeys: () => (string | undefined)[]
   loadSources?: (service: ReviewedWordsService) => Promise<AgentFeedSourceRow[]>
   readSource?: (source: AgentFeedSourceRow) => Promise<unknown>
@@ -110,6 +131,9 @@ export function createReviewedWordsHandler(deps: { getService: () => ReviewedWor
 
     const url = new URL(request.url)
     const asked = (url.searchParams.get('words') ?? '').split(',').map(w => w.trim()).filter(w => w && w.length <= 100)
+    let shard: Shard | null = null
+    try { if (!asked.length) shard = parseShard(url.searchParams.get('shard')) }
+    catch { return Response.json({ error: '分片参数不对，要写成 shard=0/2 这样' }, { status: 400, headers }) }
     try {
       const service = deps.getService()
       // 设置读不到（表里还没有）就用默认：审核能做的游戏、应用词，两种链接，至少 1 条。
@@ -146,14 +170,14 @@ export function createReviewedWordsHandler(deps: { getService: () => ReviewedWor
                 .eq('review_status', 'ok')
                 .eq('content_category', category)
               if (settings.maxVolume != null) q = q.lte('volume', settings.maxVolume)
-              take(await readCandidates(q.order('review_at', { ascending: false, nullsFirst: false }).order('keyword', { ascending: true }), want))
+              take(await readCandidates(q.order('review_at', { ascending: false, nullsFirst: false }).order('keyword', { ascending: true }), want, shard))
             } else if (source.kind === 'ranked') {
               // 排名词：keyword_rank_pages 里已确认分类的游戏 / 应用词，搜索量高的先；审核为「有问题」的不给。
               let q = service.from('keyword_rank_pages')
                 .select('keyword, content_category, content_subcategory, volume')
                 .eq('content_category', category)
               if (settings.maxVolume != null) q = q.lte('volume', settings.maxVolume)
-              const ranked = await readCandidates(q.order('volume', { ascending: false, nullsFirst: false }).order('keyword', { ascending: true }), want)
+              const ranked = await readCandidates(q.order('volume', { ascending: false, nullsFirst: false }).order('keyword', { ascending: true }), want, shard)
               const issue = new Set<string>()
               for (const group of chunks(chunks(ranked.map(row => row.keyword), BATCH), 8)) {
                 const results = await Promise.all(group.map(batch => service.from('keyword_volume')
@@ -165,7 +189,7 @@ export function createReviewedWordsHandler(deps: { getService: () => ReviewedWor
               }
               take(ranked.filter(x => !issue.has(x.keyword)))
             } else {
-              const rows = (externalSources.get(source.id) ?? []).filter(row => row.content_category === category &&
+              const rows = (externalSources.get(source.id) ?? []).filter(row => row.content_category === category && inShard(row.keyword, shard) &&
                 (settings.maxVolume == null || (row.volume != null && row.volume <= settings.maxVolume))).slice(0, want)
               const checks = await Promise.all(chunks(rows.map(row => row.keyword), BATCH).map(batch => service
                 .from('keyword_volume').select('keyword').in('keyword', batch).eq('review_status', 'issue')))
