@@ -14,10 +14,11 @@ create index if not exists agent_review_history on public.keyword_volume(content
 create or replace function public.agent_note_change() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
+  -- 搜索量变化不算变更：整批更新搜索量时会占满增量额度，历史词就轮不到了。搜索量上限由读取时过滤。
   if tg_op='UPDATE' and
-     (old.keyword,old.review_status,old.review_at,old.content_category,old.content_subcategory,old.volume,old.package_name)
+     (old.keyword,old.review_status,old.review_at,old.content_category,old.content_subcategory,old.package_name)
      is not distinct from
-     (new.keyword,new.review_status,new.review_at,new.content_category,new.content_subcategory,new.volume,new.package_name)
+     (new.keyword,new.review_status,new.review_at,new.content_category,new.content_subcategory,new.package_name)
   then return null; end if;
   if tg_op<>'INSERT' and old.review_status='ok' and (tg_op='DELETE' or old.keyword<>new.keyword) then
     insert into public.agent_review_changes values(old.keyword,pg_current_xact_id())
