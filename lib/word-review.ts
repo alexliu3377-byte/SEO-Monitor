@@ -1,3 +1,4 @@
+import { rotationPage } from './agent-rotation'
 import { timingSafeEqual } from 'node:crypto'
 import { pageKey, storedPages } from './agent-ranked-pages'
 import { AGENT_FEED_SETTINGS_KEY, isBlockedHost, parseAgentFeedSettings } from './agent-feed-settings'
@@ -116,8 +117,15 @@ export function createReviewedWordsHandler(deps: { getService: () => ReviewedWor
       const saved = await service.from('app_settings').select('value').eq('key', AGENT_FEED_SETTINGS_KEY).limit(1)
       const settings = parseAgentFeedSettings(saved.error ? null : (saved.data?.[0] as { value?: unknown } | undefined)?.value)
       const limit = Math.min(settings.limit, Math.max(1, Number.parseInt(url.searchParams.get('limit') ?? '', 10) || settings.limit))
+      // 保持原接口、指定词补链、混合来源优先级。只有审核词单一来源协商 v2。
+      const rotate = !asked.length && url.searchParams.get('rotation') === '2'
+      if (rotate && saved.error) throw Error('settings')
+      const sources = asked.length ? [] : (deps.loadSources ? await deps.loadSources(service) : settings.sources).filter(source => source.enabled)
+      const page = rotate && sources.length === 1 && sources[0].kind === 'reviewed'
+        ? await rotationPage(service, url, settings, limit) : null
       let rows: VolumeRow[]
-      if (asked.length) {
+      if (page) rows = page.rows
+      else if (asked.length) {
         const words = [...new Set(asked)].slice(0, 100)
         const parts = await Promise.all(chunks(words, BATCH).map(batch => service.from('keyword_volume')
           .select('keyword, content_category, content_subcategory, volume, package_name').in('keyword', batch)))
@@ -126,7 +134,6 @@ export function createReviewedWordsHandler(deps: { getService: () => ReviewedWor
         rows = words.map(word => known.get(word) ?? { keyword: word, content_category: null, content_subcategory: null, volume: null })
       } else {
         const want = limit * 3
-        const sources = (deps.loadSources ? await deps.loadSources(service) : settings.sources).filter(source => source.enabled)
         const externalSources = new Map<string, VolumeRow[]>()
         if (deps.readSource) {
           const readSource = deps.readSource
@@ -199,6 +206,7 @@ export function createReviewedWordsHandler(deps: { getService: () => ReviewedWor
             .not('source_url', 'is', null).order('content_date', { ascending: false, nullsFirst: false }).limit(1000) : null,
           needPackageNames.length ? service.from('keyword_volume').select('keyword, package_name').in('keyword', needPackageNames) : null,
         ])
+        if (page && (ranked?.error || raw?.error)) throw Error('rotation_links')
         // 排名页表读不到（还没建）不算错，只是少一种链接；竞品日收同理。
         for (const row of (!ranked || ranked.error ? [] : ranked.data ?? []) as { keyword: string; pages: unknown }[]) rankPages.set(row.keyword, row.pages)
         for (const row of (!raw || raw.error ? [] : raw.data ?? []) as { keyword: string; source_url: string | null }[]) {
@@ -223,9 +231,9 @@ export function createReviewedWordsHandler(deps: { getService: () => ReviewedWor
           if (!asked.length && full()) break
         }
       }
-      return Response.json({ words, total: words.length }, { headers })
+      return Response.json({ words, total: words.length, ...page?.info }, { headers })
     } catch (error) {
-      console.error('Reviewed words failed:', error)
+      console.error('Reviewed words failed:', error instanceof Error && /^[a-z_]+$/.test(error.message) ? error.message : 'read_failed')
       return Response.json({ error: '读取失败，请稍后再试' }, { status: 500, headers })
     }
   }
