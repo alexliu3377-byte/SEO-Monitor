@@ -124,8 +124,8 @@ test('真实 SQL + 取词路由：跨页、撤审、删除、重新通过和独�
     const revoked=await (await fetchFn(url+'?rotation=2&kind=game&size=500&lane=withdraw')).json()
     assert.ok(revoked.revoked.includes(removed))
     // 整批更新搜索量不产生变更，改大类仍然产生。
-    const changes=async ()=>(await db.query<{c:number}>('select count(*)::int c from agent_review_changes where stamp>=$1::xid8',[mark])).rows[0].c
-    const mark=(await db.query<{x:string}>('select pg_current_xact_id()::text x')).rows[0].x
+    const changes=async ()=>(await db.query('select count(*)::int c from agent_review_changes where stamp>=$1::xid8',[mark])).rows[0].c
+    const mark=(await db.query('select pg_current_xact_id()::text x')).rows[0].x
     await db.exec('update keyword_volume set volume=coalesce(volume,0)+1')
     assert.equal(await changes(),0)
     await db.exec("update keyword_volume set content_subcategory='动作' where keyword='A前插'")
