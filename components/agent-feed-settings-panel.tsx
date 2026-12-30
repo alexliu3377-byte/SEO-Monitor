@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import SourceRulesEditor from '@/components/source-rules-editor'
 import {
   AGENT_FEED_CATEGORIES, AGENT_FEED_DEFAULTS,
   type AgentFeedCategory, type AgentFeedSettings, type AgentFeedSource,
@@ -172,6 +173,7 @@ export default function AgentFeedSettingsPanel() {
             </div>
           </div>
         </details>
+        <SourceRulesEditor />
       </div>
 
       <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-5 py-3 sm:px-6">
