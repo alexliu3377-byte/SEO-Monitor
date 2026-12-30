@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { createClient, createServiceClient } from '@/lib/supabase-server'
+import { requireSuper } from '@/lib/require-super'
 import { AGENT_FEED_SETTINGS_KEY, cleanAgentFeedSettings, parseAgentFeedSettings } from '@/lib/agent-feed-settings'
 
 import { publicFeedSource, type AgentFeedSourceRow } from '@/lib/agent-feed-sources'
@@ -8,16 +8,6 @@ export const dynamic = 'force-dynamic'
 
 // 系统首页「奇心 Agent 取词接口」的设置（负责人 2026-12-03）：只有超管（super）能看能改。
 // 存在 app_settings（key = agent_word_feed），/api/agent/reviewed-words 每次按它给词。
-async function requireSuper() {
-  const { data: { user } } = await (await createClient()).auth.getUser()
-  if (!user) return { status: 401 as const, service: null }
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const service = createServiceClient() as any
-  const { data: profile } = await service.from('user_profiles').select('role').eq('id', user.id).maybeSingle()
-  if (profile?.role !== 'super') return { status: 403 as const, service: null }
-  return { status: 200 as const, service }
-}
-
 export async function GET() {
   const auth = await requireSuper()
   if (!auth.service) return NextResponse.json({ error: auth.status === 401 ? '请先登录' : '只有超管能设置' }, { status: auth.status })

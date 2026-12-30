@@ -1,0 +1,40 @@
+{
+  "clean": [
+    [{"type":"domain","value":"https://www.PC.52pk.com/","action":"block","on":true}, "pc.52pk.com"],
+    [{"type":"path","value":"http://www.downza.cn/mac/","action":"block"}, "downza.cn/mac/"],
+    [{"type":"path","value":"a.com/中文/","action":"block"}, "a.com/中文/"],
+    [{"type":"regex","value":"^https?://a\\.com/\\d{1,6}\\.html","action":"check"}, "^https?://a\\.com/\\d{1,6}\\.html"],
+    [{"type":"domain","value":"downza.cn/soft/","action":"block"}, null],
+    [{"type":"path","value":"downza.cn","action":"block"}, null],
+    [{"type":"path","value":"a.com/x?id=1","action":"block"}, null],
+    [{"type":"domain","value":"m.baidu.com","action":"block"}, null],
+    [{"type":"domain","value":"不是域名","action":"block"}, null],
+    [{"type":"domain","value":"","action":"block"}, null],
+    [{"type":"domain","value":"a.com","action":"delete"}, null],
+    [{"type":"regex","value":"(a+)+$","action":"block"}, null],
+    [{"type":"regex","value":"(a|a)*b","action":"block"}, null],
+    [{"type":"regex","value":"(a)\\1","action":"block"}, null],
+    [{"type":"regex","value":"(?=a)b","action":"block"}, null],
+    [{"type":"regex","value":".*a.*b.*c","action":"block"}, null],
+    [{"type":"regex","value":"a{1,900}b{3,}c+","action":"block"}, null],
+    [{"type":"regex","value":"[a-z","action":"block"}, null]
+  ],
+  "match": [
+    ["domain", "pc.52pk.com", "http://pc.52pk.com/softdown/1.html", true],
+    ["domain", "pc.52pk.com", "http://m.52pk.com/xin/1.html", false],
+    ["domain", "52pk.com", "https://a.pc.52pk.com/", true],
+    ["domain", "52pk.com", "https://x52pk.com/", false],
+    ["path", "downza.cn/mac/", "http://m.downza.cn/mac/12.html", true],
+    ["path", "downza.cn/mac/", "http://www.downza.cn/MAC", true],
+    ["path", "downza.cn/mac/", "http://www.downza.cn/macbook/1.html", false],
+    ["path", "downza.cn/mac", "http://www.downza.cn/macbook/1.html", false],
+    ["path", "downza.cn/soft/12", "http://www.downza.cn/soft/12.html", true],
+    ["path", "downza.cn/soft/12", "http://www.downza.cn/soft/123.html", false],
+    ["path", "a.com/中文/", "http://a.com/%E4%B8%AD%E6%96%87/1.html", true],
+    ["path", "52pk.com/pc/", "http://m.52pk.com/xin/pc/1.html", false],
+    ["regex", "^https?://([a-z0-9-]+\\.)?downza\\.cn/soft/\\d{1,6}\\.html", "http://mip.downza.cn/soft/476406.html?f=bd", true],
+    ["regex", "^https?://([a-z0-9-]+\\.)?downza\\.cn/soft/\\d{1,6}\\.html", "http://downza.cn/soft/1.html", true],
+    ["regex", "^https?://([a-z0-9-]+\\.)?downza\\.cn/soft/\\d{1,6}\\.html", "http://www.downza.cn/soft/10123456.html", false],
+    ["domain", "a.com", "不是网址 a.com", false]
+  ]
+}

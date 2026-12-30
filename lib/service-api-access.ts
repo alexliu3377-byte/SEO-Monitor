@@ -18,6 +18,8 @@ const SERVICE_AUTH_PATHS = [
   '/api/agent/ranked-pages',
   // 奇心 Agent 取词库审核里能做的词（只读，同一套密钥）
   '/api/agent/reviewed-words',
+  // 奇心 Agent 同步链接过滤规则（只读，同一套密钥）
+  '/api/agent/source-rules',
 ] as const
 
 export function allowsServiceAuthPath(pathname: string): boolean {

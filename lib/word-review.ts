@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { pageKey, storedPages } from './agent-ranked-pages'
 import { AGENT_FEED_SETTINGS_KEY, isBlockedHost, parseAgentFeedSettings } from './agent-feed-settings'
 import type { AgentFeedSourceRow } from './agent-feed-sources'
+import { parseSourceRules, ruleFor, SOURCE_RULES_KEY, type SourceRule } from './source-rules'
 
 
 // 给奇心 Agent 的词（/api/agent/reviewed-words，奇心 Agent「取词来源」里加成一个 API 接口）。格式就是奇心 Agent 的标准格式：
@@ -14,21 +15,26 @@ export type ReviewedWord = { word: string; category: '游戏' | '应用'; subcat
 
 // blocked：系统首页设置里「不要的站点」，这些站点（含子域名）的链接不给（负责人 2026-12-03：黑名单在内容发布系统这边去）。
 // articleBlocked：「竞品日收（昨日新增）不要的站点」，只去掉文章页里这些站点的链接，排名页照给（负责人 2026-12-07）。
-export function mergeWordLinks(rankPages: unknown, articleUrls: string[], max = 5, blocked: string[] = [], articleBlocked: string[] = []): WordLink[] {
+// rules：链接过滤规则（负责人 2026-12-30）里「不打开」的页面不占名额。剩下的不到 keep 条时，用它们补到 keep 条：
+// 词照样给，Agent 按同一份规则不打开这些页面，改去搜安卓来源，再不行转人工，不会因为过滤把词漏掉。
+export function mergeWordLinks(rankPages: unknown, articleUrls: string[], max = 5, blocked: string[] = [], articleBlocked: string[] = [], rules: SourceRule[] = [], keep = 0): WordLink[] {
   const out: WordLink[] = []
+  const held: WordLink[] = []
   const seen = new Set<string>()
   const push = (url: string, title: string, site: string, extra: string[] = []) => {
     const page = pageKey(url)
     if (!page || seen.has(page.key) || /^wap\./i.test(new URL(page.href).hostname) || isBlockedHost(new URL(page.href).hostname, blocked) || isBlockedHost(new URL(page.href).hostname, extra) || out.length >= max) return
     seen.add(page.key)
-    out.push({ url: page.href, title, site: site || page.host })
+    const link = { url: page.href, title, site: site || page.host }
+    if (rules.length && ruleFor(page.href, rules)?.action === 'block') held.push(link)
+    else out.push(link)
   }
   const ranked = storedPages(rankPages)
   // 有标题的先给，没标题的排在后面（排名页一般都有标题）。
   for (const p of ranked.filter(p => p.title)) push(p.url, p.title, p.site)
   for (const p of ranked.filter(p => !p.title)) push(p.url, '', p.site)
   for (const url of articleUrls) push(url, '', '', articleBlocked)
-  return out
+  return [...out, ...held.slice(0, Math.max(0, keep - out.length))]
 }
 
 type Result = { data: unknown[] | null; error: unknown }
@@ -116,6 +122,8 @@ export function createReviewedWordsHandler(deps: { getService: () => ReviewedWor
       // 设置读不到（表里还没有）就用默认：审核能做的游戏、应用词，两种链接，至少 1 条。
       const saved = await service.from('app_settings').select('value').eq('key', AGENT_FEED_SETTINGS_KEY).limit(1)
       const settings = parseAgentFeedSettings(saved.error ? null : (saved.data?.[0] as { value?: unknown } | undefined)?.value)
+      const savedRules = await service.from('app_settings').select('value').eq('key', SOURCE_RULES_KEY).limit(1)
+      const rules = savedRules.error ? [] : parseSourceRules((savedRules.data?.[0] as { value?: unknown } | undefined)?.value)
       const limit = Math.min(settings.limit, Math.max(1, Number.parseInt(url.searchParams.get('limit') ?? '', 10) || settings.limit))
       // 保持原接口、指定词补链、混合来源优先级。只有审核词单一来源协商 v2。
       const rotate = !asked.length && url.searchParams.get('rotation') === '2'
@@ -220,7 +228,7 @@ export function createReviewedWordsHandler(deps: { getService: () => ReviewedWor
         for (const row of pending) {
           const category = row.content_category === '游戏' || row.content_category === '应用' ? row.content_category : null
           if (!asked.length && (!category || counts[category] >= limit || seenWords.has(row.keyword))) continue
-          const links = mergeWordLinks(row.source_links ?? rankPages.get(row.keyword), row.source_links ? [] : articles.get(row.keyword) ?? [], 5, settings.blockedSites, settings.articleBlockedSites)
+          const links = mergeWordLinks(row.source_links ?? rankPages.get(row.keyword), row.source_links ? [] : articles.get(row.keyword) ?? [], 5, settings.blockedSites, settings.articleBlockedSites, rules, asked.length ? 0 : settings.minLinks)
           if (!links.length || (!asked.length && links.length < settings.minLinks)) continue
           const packageName = row.package_name ?? packages.get(row.keyword)
           words.push({ word: row.keyword, ...(packageName ? { package: packageName } : {}), ...(row.package_id ? { packageId: row.package_id } : {}), category: (category ?? '') as ReviewedWord['category'], subcategory: row.content_subcategory, volume: row.volume, links })
